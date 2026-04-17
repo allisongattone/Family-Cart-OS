@@ -33,7 +33,7 @@ export default function PantryItemDetailScreen() {
   const log = (item.restockLog ?? []).slice().reverse();
   const memberName = (mid?: string) =>
     household.members.find((m) => m.id === mid)?.name ?? "Someone";
-  const stockTone =
+  const stockTone: "danger" | "warn" | "success" =
     item.stock <= 0
       ? "danger"
       : item.stock <= item.lowThreshold

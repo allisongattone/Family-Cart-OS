@@ -551,7 +551,7 @@ export default function PlanScreen() {
               />
             ) : (
               householdEssentials.map((he, i) => {
-                const tone =
+                const tone: "danger" | "warn" | "muted" =
                   he.reason === "out"
                     ? "danger"
                     : he.reason === "low"
