@@ -547,6 +547,174 @@ export default function PantryScreen() {
                 </Pressable>
               </View>
 
+              <View style={{ gap: 8, marginTop: 4 }}>
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Item details
+                </Text>
+
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_400Regular",
+                        fontSize: 11,
+                        color: c.mutedForeground,
+                        marginBottom: 4,
+                      }}
+                    >
+                      Low when ≤
+                    </Text>
+                    <TextInput
+                      defaultValue={String(editing.lowThreshold)}
+                      keyboardType="numeric"
+                      onEndEditing={(e) => {
+                        const n = parseInt(e.nativeEvent.text, 10);
+                        if (!Number.isFinite(n) || n < 0) return;
+                        upsertPantryItem({ ...editing, lowThreshold: n });
+                      }}
+                      style={styles.input}
+                      placeholder="3"
+                      placeholderTextColor={c.mutedForeground}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_400Regular",
+                        fontSize: 11,
+                        color: c.mutedForeground,
+                        marginBottom: 4,
+                      }}
+                    >
+                      Fresh days
+                    </Text>
+                    <TextInput
+                      defaultValue={
+                        editing.freshnessDays != null
+                          ? String(editing.freshnessDays)
+                          : ""
+                      }
+                      keyboardType="numeric"
+                      onEndEditing={(e) => {
+                        const t = e.nativeEvent.text.trim();
+                        const n = t === "" ? undefined : parseInt(t, 10);
+                        if (n != null && (!Number.isFinite(n) || n < 0)) return;
+                        upsertPantryItem({ ...editing, freshnessDays: n });
+                      }}
+                      style={styles.input}
+                      placeholder="7"
+                      placeholderTextColor={c.mutedForeground}
+                    />
+                  </View>
+                </View>
+
+                <Text
+                  style={{
+                    fontFamily: "Inter_400Regular",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                  }}
+                >
+                  Expiration date (YYYY-MM-DD)
+                </Text>
+                <TextInput
+                  defaultValue={
+                    editing.expiresAt
+                      ? editing.expiresAt.slice(0, 10)
+                      : ""
+                  }
+                  onEndEditing={(e) => {
+                    const t = e.nativeEvent.text.trim();
+                    if (t === "") {
+                      upsertPantryItem({ ...editing, expiresAt: undefined });
+                      return;
+                    }
+                    const d = new Date(t);
+                    if (Number.isNaN(d.getTime())) return;
+                    upsertPantryItem({
+                      ...editing,
+                      expiresAt: d.toISOString(),
+                    });
+                  }}
+                  style={styles.input}
+                  placeholder="2026-05-01"
+                  placeholderTextColor={c.mutedForeground}
+                />
+
+                <Text
+                  style={{
+                    fontFamily: "Inter_400Regular",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                  }}
+                >
+                  Preferred store
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {household.stores.map((s) => {
+                    const active = editing.preferredStoreId === s.id;
+                    return (
+                      <Pressable
+                        key={s.id}
+                        onPress={() =>
+                          upsertPantryItem({
+                            ...editing,
+                            preferredStoreId: s.id,
+                          })
+                        }
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          borderRadius: 999,
+                          backgroundColor: active ? c.foreground : c.muted,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: "Inter_600SemiBold",
+                            fontSize: 12,
+                            color: active ? c.background : c.foreground,
+                          }}
+                        >
+                          {s.shortName}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text
+                  style={{
+                    fontFamily: "Inter_400Regular",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                  }}
+                >
+                  Notes
+                </Text>
+                <TextInput
+                  defaultValue={editing.notes ?? ""}
+                  onEndEditing={(e) =>
+                    upsertPantryItem({
+                      ...editing,
+                      notes: e.nativeEvent.text,
+                    })
+                  }
+                  style={[styles.input, { minHeight: 60 }]}
+                  multiline
+                  placeholder="Optional"
+                  placeholderTextColor={c.mutedForeground}
+                />
+              </View>
+
               {editing.lastRestockedAt ? (
                 <Text
                   style={{

@@ -103,12 +103,14 @@ export default function FamilyScreen() {
   const [editName, setEditName] = useState("");
   const [editRole, setEditRole] = useState<Role>("limited_member");
   const [editNotes, setEditNotes] = useState("");
+  const [editNotify, setEditNotify] = useState(true);
 
   const openEdit = (m: Member) => {
     setEditing(m);
     setEditName(m.name);
     setEditRole(m.role);
     setEditNotes(m.notes ?? "");
+    setEditNotify(m.notify);
     setDietary(m.dietary.join(", "));
     setDislikes(m.dislikes.join(", "));
     setLikes(m.likes.join(", "));
@@ -127,6 +129,7 @@ export default function FamilyScreen() {
       name: editName || editing.name,
       role: editRole,
       notes: editNotes,
+      notify: editNotify,
       dietary: parse(dietary),
       dislikes: parse(dislikes),
       likes: parse(likes),
@@ -992,6 +995,59 @@ export default function FamilyScreen() {
                   placeholder="Anything else worth remembering"
                   placeholderTextColor={c.mutedForeground}
                 />
+
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginTop: 4,
+                  }}
+                >
+                  <View style={{ flex: 1, paddingRight: 12 }}>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_600SemiBold",
+                        fontSize: 14,
+                        color: c.foreground,
+                      }}
+                    >
+                      Notifications
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_400Regular",
+                        fontSize: 12,
+                        color: c.mutedForeground,
+                        marginTop: 2,
+                      }}
+                    >
+                      Send approvals, low-stock alerts, and store-run pings.
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setEditNotify((v) => !v)}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: editNotify }}
+                    style={{
+                      width: 48,
+                      height: 28,
+                      borderRadius: 14,
+                      backgroundColor: editNotify ? c.primary : c.muted,
+                      padding: 3,
+                      alignItems: editNotify ? "flex-end" : "flex-start",
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 22,
+                        height: 22,
+                        borderRadius: 11,
+                        backgroundColor: "#fff",
+                      }}
+                    />
+                  </Pressable>
+                </View>
 
                 {canManageMembers && editing.role !== "manager" ? (
                   <View style={{ gap: 8 }}>
