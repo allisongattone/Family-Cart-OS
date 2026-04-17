@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import * as AuthSession from "expo-auth-session";
 import * as WebBrowser from "expo-web-browser";
 import * as SecureStore from "expo-secure-store";
@@ -93,10 +93,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     fetchUser();
   }, [fetchUser]);
 
+  const exchangedCodeRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (response?.type !== "success" || !request?.codeVerifier) return;
 
     const { code, state } = response.params;
+    if (!code || exchangedCodeRef.current === code) return;
+    exchangedCodeRef.current = code;
 
     (async () => {
       try {

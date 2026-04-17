@@ -2,13 +2,16 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React, { useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
+import * as SecureStore from "expo-secure-store";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -54,6 +57,60 @@ export default function PlanScreen() {
   const canEditCart = canDo("edit_cart");
   const [effort, setEffort] = useState<Effort>("medium");
   const [selectedDay, setSelectedDay] = useState(0);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiSuggestion, setAiSuggestion] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  const askAI = async () => {
+    const prompt = aiPrompt.trim();
+    if (!prompt || aiLoading) return;
+    setAiLoading(true);
+    setAiError(null);
+    setAiSuggestion("");
+    try {
+      const token = await SecureStore.getItemAsync("auth_session_token");
+      const apiBase = process.env.EXPO_PUBLIC_DOMAIN
+        ? `https://${process.env.EXPO_PUBLIC_DOMAIN}`
+        : "";
+      const pantry = household.pantry
+        .filter((p) => !p.archived && p.stock > 0)
+        .map((p) => p.name);
+      const restrictions = Array.from(
+        new Set(household.members.flatMap((m) => m.dietary ?? [])),
+      );
+      const dislikes = Array.from(
+        new Set(household.members.flatMap((m) => m.dislikes ?? [])),
+      );
+      const res = await fetch(`${apiBase}/api/ai/suggest-meal`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          prompt,
+          pantry,
+          restrictions,
+          dislikes,
+          effort,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setAiError(
+          (data as { error?: string }).error ?? `Request failed (${res.status})`,
+        );
+        return;
+      }
+      const data = (await res.json()) as { suggestion?: string };
+      setAiSuggestion(data.suggestion ?? "");
+    } catch {
+      setAiError("Could not reach the AI service.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const dayPlan = useMemo(
     () => household.plan.filter((p) => p.day === selectedDay),
@@ -610,6 +667,97 @@ export default function PlanScreen() {
                 );
               })
             )}
+          </Card>
+        </View>
+
+        <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+          <SectionHeader
+            title="Ask AI for a meal idea"
+            subtitle="Suggestions consider pantry, restrictions, and dislikes"
+          />
+          <Card>
+            <TextInput
+              value={aiPrompt}
+              onChangeText={setAiPrompt}
+              placeholder="e.g. quick weeknight dinner using chicken"
+              placeholderTextColor={c.mutedForeground}
+              multiline
+              style={{
+                minHeight: 56,
+                backgroundColor: c.muted,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontFamily: "Inter_500Medium",
+                fontSize: 14,
+                color: c.foreground,
+                textAlignVertical: "top",
+              }}
+            />
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginTop: 10,
+              }}
+            >
+              <Text
+                style={{
+                  flexShrink: 1,
+                  fontFamily: "Inter_400Regular",
+                  fontSize: 11,
+                  color: c.mutedForeground,
+                  marginRight: 12,
+                }}
+              >
+                Effort: {effort}
+              </Text>
+              <PillButton
+                label={aiLoading ? "Thinking…" : "Suggest a meal"}
+                icon="zap"
+                onPress={askAI}
+                disabled={aiLoading || !aiPrompt.trim()}
+              />
+            </View>
+            {aiError ? (
+              <Text
+                style={{
+                  marginTop: 10,
+                  fontFamily: "Inter_500Medium",
+                  fontSize: 12,
+                  color: c.destructive,
+                }}
+              >
+                {aiError}
+              </Text>
+            ) : null}
+            {aiLoading ? (
+              <View style={{ marginTop: 12, alignItems: "center" }}>
+                <ActivityIndicator color={c.foreground} />
+              </View>
+            ) : null}
+            {aiSuggestion ? (
+              <View
+                style={{
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: c.border,
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: "Inter_400Regular",
+                    fontSize: 13,
+                    lineHeight: 19,
+                    color: c.foreground,
+                  }}
+                >
+                  {aiSuggestion}
+                </Text>
+              </View>
+            ) : null}
           </Card>
         </View>
 
