@@ -80,7 +80,7 @@ export default function PantryItemDetailScreen() {
           >
             <Badge
               label={`${item.stock} of ${item.capacity} ${item.unit}`}
-              tone={stockTone as any}
+              tone={stockTone}
             />
             {item.recurringStaple ? (
               <Badge label="Staple" tone="info" />

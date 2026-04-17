@@ -599,7 +599,7 @@ export default function PlanScreen() {
                         Suggested qty {he.suggestedQty}
                       </Text>
                     </View>
-                    <Badge label={label} tone={tone as any} />
+                    <Badge label={label} tone={tone} />
                     <Feather
                       name="chevron-right"
                       size={18}

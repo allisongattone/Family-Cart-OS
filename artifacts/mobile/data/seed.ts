@@ -54,6 +54,9 @@ export const seedHousehold = (): Household => ({
       notes:
         "Eats bacon. Avoid very acidic or spicy meals. Microwave-friendly preferred.",
       notify: true,
+      // Diana has granted Marcus pantry + cart edits so he can help with
+      // restocks and the weekly shop. Plan edits stay manager-only by default.
+      extraCapabilities: ["edit_pantry", "edit_cart"],
     },
     {
       id: "m_riley",

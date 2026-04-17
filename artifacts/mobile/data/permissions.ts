@@ -30,13 +30,10 @@ const MATRIX: Record<Role, Capability[]> = {
     "submit_request",
     "vote",
   ],
-  adult_helper: [
-    "edit_pantry",
-    "edit_cart",
-    "edit_plan",
-    "submit_request",
-    "vote",
-  ],
+  // Adult helpers are trusted adults but only get edit powers when the
+  // manager grants them explicitly (via Member.extraCapabilities). By default
+  // they can submit requests and vote like any other adult.
+  adult_helper: ["submit_request", "vote"],
   limited_member: ["submit_request", "vote"],
   child_requester: ["submit_request"],
 };
