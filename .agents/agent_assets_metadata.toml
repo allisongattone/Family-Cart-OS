@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "Rnb3AtCU6WiSILJiLEU54"
+uri = "file://artifacts/mobile/assets/images/icon.png"
+type = "image"
+title = "family cart os app icon"

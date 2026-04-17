@@ -1,0 +1,1023 @@
+import { Feather } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import React, { useMemo, useState } from "react";
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import {
+  Avatar,
+  Badge,
+  Card,
+  EmptyState,
+  PillButton,
+  ScreenHeader,
+  SectionHeader,
+} from "@/components/ui";
+import { useHousehold } from "@/contexts/HouseholdContext";
+import { can } from "@/data/permissions";
+import { ROLE_LABEL, type Member, type Role } from "@/data/types";
+import { useColors } from "@/hooks/useColors";
+
+const ROLES: Role[] = [
+  "manager",
+  "co_manager",
+  "adult_helper",
+  "limited_member",
+  "child_requester",
+];
+
+const ROLE_TONE: Record<Role, "success" | "info" | "muted"> = {
+  manager: "success",
+  co_manager: "info",
+  adult_helper: "muted",
+  limited_member: "muted",
+  child_requester: "muted",
+};
+
+type Tab = "members" | "requests" | "activity";
+
+export default function FamilyScreen() {
+  const c = useColors();
+  const insets = useSafeAreaInsets();
+  const isWeb = Platform.OS === "web";
+  const {
+    household,
+    currentUser,
+    setCurrentUser,
+    upsertMember,
+    decideApproval,
+    submitRequest,
+    resetDemo,
+  } = useHousehold();
+
+  const [tab, setTab] = useState<Tab>("members");
+  const [editing, setEditing] = useState<Member | null>(null);
+  const [showRequest, setShowRequest] = useState(false);
+  const [requestTitle, setRequestTitle] = useState("");
+  const [requestDetail, setRequestDetail] = useState("");
+  const [requestPrice, setRequestPrice] = useState("");
+  const [requestStore, setRequestStore] = useState(household.stores[0]!.id);
+
+  const pendingApprovals = household.approvals.filter(
+    (a) => a.status === "pending",
+  );
+  const decidedApprovals = household.approvals
+    .filter((a) => a.status !== "pending")
+    .slice(0, 10);
+
+  const canApprove = can(currentUser.role, "approve_requests");
+
+  const editingDietary = editing?.dietary.join(", ") ?? "";
+  const editingDislikes = editing?.dislikes.join(", ") ?? "";
+  const editingLikes = editing?.likes.join(", ") ?? "";
+  const editingFallbacks = editing?.fallbacks.join(", ") ?? "";
+
+  const [dietary, setDietary] = useState("");
+  const [dislikes, setDislikes] = useState("");
+  const [likes, setLikes] = useState("");
+  const [fallbacks, setFallbacks] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editRole, setEditRole] = useState<Role>("limited_member");
+  const [editNotes, setEditNotes] = useState("");
+
+  const openEdit = (m: Member) => {
+    setEditing(m);
+    setEditName(m.name);
+    setEditRole(m.role);
+    setEditNotes(m.notes ?? "");
+    setDietary(m.dietary.join(", "));
+    setDislikes(m.dislikes.join(", "));
+    setLikes(m.likes.join(", "));
+    setFallbacks(m.fallbacks.join(", "));
+  };
+
+  const saveEdit = () => {
+    if (!editing) return;
+    const parse = (s: string) =>
+      s
+        .split(",")
+        .map((x) => x.trim().toLowerCase())
+        .filter(Boolean);
+    upsertMember({
+      ...editing,
+      name: editName || editing.name,
+      role: editRole,
+      notes: editNotes,
+      dietary: parse(dietary),
+      dislikes: parse(dislikes),
+      likes: parse(likes),
+      fallbacks: parse(fallbacks),
+    });
+    setEditing(null);
+  };
+
+  const submitNewRequest = () => {
+    if (!requestTitle.trim()) return;
+    submitRequest({
+      type: "request",
+      title: `${currentUser.name}: ${requestTitle.trim()}`,
+      detail: requestDetail.trim() || "(no details)",
+      requestedById: currentUser.id,
+      cartItemDraft: {
+        name: requestTitle.trim(),
+        category: "pantry",
+        storeId: requestStore,
+        qty: 1,
+        unit: "ct",
+        estimatedPrice: parseFloat(requestPrice) || 0,
+        priority: "nice",
+      },
+    });
+    setRequestTitle("");
+    setRequestDetail("");
+    setRequestPrice("");
+    setShowRequest(false);
+    if (Platform.OS !== "web")
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  const styles = StyleSheet.create({
+    tab: {
+      flex: 1,
+      paddingVertical: 9,
+      borderRadius: 999,
+      alignItems: "center",
+    },
+    input: {
+      backgroundColor: c.muted,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontFamily: "Inter_400Regular",
+      fontSize: 14,
+      color: c.foreground,
+    },
+  });
+
+  const memberById = useMemo(() => {
+    const out: Record<string, Member> = {};
+    for (const m of household.members) out[m.id] = m;
+    return out;
+  }, [household.members]);
+
+  return (
+    <View
+      style={{ flex: 1, backgroundColor: c.background, paddingTop: insets.top }}
+    >
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: insets.bottom + (isWeb ? 100 : 100) }}
+        showsVerticalScrollIndicator={false}
+      >
+        <ScreenHeader
+          title="Family"
+          subtitle={`${household.members.length} members`}
+          trailing={
+            <PillButton
+              label="Request"
+              icon="plus-circle"
+              small
+              onPress={() => setShowRequest(true)}
+            />
+          }
+        />
+
+        {/* Tab pill */}
+        <View
+          style={{
+            flexDirection: "row",
+            gap: 4,
+            paddingHorizontal: 16,
+            backgroundColor: c.muted,
+            borderRadius: 999,
+            padding: 4,
+            marginHorizontal: 16,
+          }}
+        >
+          {(
+            [
+              { id: "members", label: "Members" },
+              { id: "requests", label: `Requests${pendingApprovals.length ? ` · ${pendingApprovals.length}` : ""}` },
+              { id: "activity", label: "Activity" },
+            ] as { id: Tab; label: string }[]
+          ).map((t) => {
+            const active = tab === t.id;
+            return (
+              <Pressable
+                key={t.id}
+                onPress={() => setTab(t.id)}
+                style={[
+                  styles.tab,
+                  active ? { backgroundColor: c.background } : null,
+                ]}
+              >
+                <Text
+                  style={{
+                    fontFamily: "Inter_600SemiBold",
+                    fontSize: 13,
+                    color: active ? c.foreground : c.mutedForeground,
+                  }}
+                >
+                  {t.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {tab === "members" ? (
+          <View style={{ paddingHorizontal: 20, marginTop: 18 }}>
+            <SectionHeader
+              title="Currently signed in as"
+              subtitle="Switch to test other roles"
+            />
+            <Card>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {household.members.map((m) => {
+                  const active = m.id === currentUser.id;
+                  return (
+                    <Pressable
+                      key={m.id}
+                      onPress={() => setCurrentUser(m.id)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                        paddingVertical: 6,
+                        paddingHorizontal: 10,
+                        paddingRight: 12,
+                        borderRadius: 999,
+                        backgroundColor: active ? c.foreground : c.muted,
+                      }}
+                    >
+                      <Avatar
+                        initials={m.initials}
+                        color={m.avatarColor}
+                        size={22}
+                      />
+                      <Text
+                        style={{
+                          fontFamily: "Inter_600SemiBold",
+                          fontSize: 12,
+                          color: active ? c.background : c.foreground,
+                        }}
+                      >
+                        {m.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </Card>
+
+            <SectionHeader
+              title="Household members"
+              style={{ marginTop: 20 }}
+            />
+            <View style={{ gap: 10 }}>
+              {household.members.map((m) => (
+                <Pressable
+                  key={m.id}
+                  onPress={() => openEdit(m)}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+                >
+                  <Card>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 12,
+                      }}
+                    >
+                      <Avatar
+                        initials={m.initials}
+                        color={m.avatarColor}
+                        size={48}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 8,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: "Inter_700Bold",
+                              fontSize: 16,
+                              color: c.foreground,
+                            }}
+                          >
+                            {m.name}
+                          </Text>
+                          {m.age ? (
+                            <Text
+                              style={{
+                                fontFamily: "Inter_500Medium",
+                                fontSize: 12,
+                                color: c.mutedForeground,
+                              }}
+                            >
+                              {m.age}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Badge
+                          label={ROLE_LABEL[m.role]}
+                          tone={ROLE_TONE[m.role]}
+                          style={{ marginTop: 4 }}
+                        />
+                      </View>
+                      <Feather name="chevron-right" size={18} color={c.mutedForeground} />
+                    </View>
+
+                    {(m.dietary.length > 0 ||
+                      m.dislikes.length > 0 ||
+                      m.likes.length > 0) && (
+                      <View
+                        style={{
+                          marginTop: 12,
+                          paddingTop: 12,
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: c.border,
+                          gap: 4,
+                        }}
+                      >
+                        {m.dietary.length > 0 ? (
+                          <Text
+                            style={{
+                              fontFamily: "Inter_500Medium",
+                              fontSize: 12,
+                              color: c.foreground,
+                            }}
+                          >
+                            Dietary: {m.dietary.join(", ")}
+                          </Text>
+                        ) : null}
+                        {m.dislikes.length > 0 ? (
+                          <Text
+                            style={{
+                              fontFamily: "Inter_400Regular",
+                              fontSize: 12,
+                              color: c.mutedForeground,
+                            }}
+                          >
+                            Avoid: {m.dislikes.join(", ")}
+                          </Text>
+                        ) : null}
+                        {m.likes.length > 0 ? (
+                          <Text
+                            style={{
+                              fontFamily: "Inter_400Regular",
+                              fontSize: 12,
+                              color: c.mutedForeground,
+                            }}
+                          >
+                            Loves: {m.likes.join(", ")}
+                          </Text>
+                        ) : null}
+                        {m.notes ? (
+                          <Text
+                            style={{
+                              fontFamily: "Inter_400Regular",
+                              fontSize: 12,
+                              color: c.mutedForeground,
+                              fontStyle: "italic",
+                              marginTop: 4,
+                            }}
+                          >
+                            “{m.notes}”
+                          </Text>
+                        ) : null}
+                      </View>
+                    )}
+                  </Card>
+                </Pressable>
+              ))}
+            </View>
+
+            <View style={{ marginTop: 20 }}>
+              <PillButton
+                label="Reset demo data"
+                variant="ghost"
+                icon="rotate-ccw"
+                onPress={resetDemo}
+                style={{ alignSelf: "center" }}
+              />
+            </View>
+          </View>
+        ) : null}
+
+        {tab === "requests" ? (
+          <View style={{ paddingHorizontal: 20, marginTop: 18 }}>
+            <SectionHeader
+              title="Pending"
+              subtitle={
+                canApprove
+                  ? "You can approve, deny, or revise"
+                  : "Awaiting a manager"
+              }
+            />
+            {pendingApprovals.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon="check-circle"
+                  title="No pending requests"
+                  body="Submit a request from the top right."
+                />
+              </Card>
+            ) : (
+              <View style={{ gap: 10 }}>
+                {pendingApprovals.map((a) => {
+                  const requester = memberById[a.requestedById];
+                  return (
+                    <Card key={a.id}>
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 10,
+                        }}
+                      >
+                        {requester ? (
+                          <Avatar
+                            initials={requester.initials}
+                            color={requester.avatarColor}
+                            size={36}
+                          />
+                        ) : null}
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={{
+                              fontFamily: "Inter_600SemiBold",
+                              fontSize: 14.5,
+                              color: c.foreground,
+                            }}
+                            numberOfLines={1}
+                          >
+                            {a.title}
+                          </Text>
+                          <Text
+                            style={{
+                              fontFamily: "Inter_400Regular",
+                              fontSize: 12.5,
+                              color: c.mutedForeground,
+                              marginTop: 2,
+                            }}
+                          >
+                            {a.detail}
+                          </Text>
+                          {a.cartItemDraft ? (
+                            <Text
+                              style={{
+                                fontFamily: "Inter_500Medium",
+                                fontSize: 11,
+                                color: c.mutedForeground,
+                                marginTop: 4,
+                              }}
+                            >
+                              ~${(a.cartItemDraft.estimatedPrice ?? 0).toFixed(2)} ·{" "}
+                              {household.stores.find(
+                                (s) => s.id === a.cartItemDraft!.storeId,
+                              )?.name}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+                      {canApprove ? (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            gap: 8,
+                            marginTop: 12,
+                            justifyContent: "flex-end",
+                          }}
+                        >
+                          <PillButton
+                            label="Deny"
+                            variant="ghost"
+                            small
+                            onPress={() => decideApproval(a.id, "denied")}
+                          />
+                          <PillButton
+                            label="Approve"
+                            small
+                            icon="check"
+                            onPress={() => decideApproval(a.id, "approved")}
+                          />
+                        </View>
+                      ) : (
+                        <Text
+                          style={{
+                            fontFamily: "Inter_500Medium",
+                            fontSize: 12,
+                            color: c.mutedForeground,
+                            marginTop: 10,
+                            textAlign: "right",
+                          }}
+                        >
+                          Waiting on a manager…
+                        </Text>
+                      )}
+                    </Card>
+                  );
+                })}
+              </View>
+            )}
+
+            <SectionHeader title="Recently decided" style={{ marginTop: 20 }} />
+            {decidedApprovals.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon="archive"
+                  title="No history"
+                  body="Decisions will show up here."
+                />
+              </Card>
+            ) : (
+              <Card>
+                {decidedApprovals.map((a, i) => {
+                  const requester = memberById[a.requestedById];
+                  const decider = a.decidedById ? memberById[a.decidedById] : undefined;
+                  return (
+                    <View key={a.id}>
+                      {i > 0 ? (
+                        <View
+                          style={{
+                            height: StyleSheet.hairlineWidth,
+                            backgroundColor: c.border,
+                          }}
+                        />
+                      ) : null}
+                      <View style={{ paddingVertical: 10 }}>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: "Inter_600SemiBold",
+                              fontSize: 13,
+                              color: c.foreground,
+                              flex: 1,
+                            }}
+                            numberOfLines={1}
+                          >
+                            {a.title}
+                          </Text>
+                          <Badge
+                            label={a.status}
+                            tone={a.status === "approved" ? "success" : "danger"}
+                          />
+                        </View>
+                        <Text
+                          style={{
+                            fontFamily: "Inter_400Regular",
+                            fontSize: 11,
+                            color: c.mutedForeground,
+                            marginTop: 3,
+                          }}
+                        >
+                          {requester?.name ?? "—"} →{" "}
+                          {decider?.name ?? "—"}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })}
+              </Card>
+            )}
+          </View>
+        ) : null}
+
+        {tab === "activity" ? (
+          <View style={{ paddingHorizontal: 20, marginTop: 18 }}>
+            <SectionHeader title="Activity log" />
+            {household.activity.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon="activity"
+                  title="No activity yet"
+                  body="Approvals, requests, and updates will appear here."
+                />
+              </Card>
+            ) : (
+              <Card>
+                {household.activity.slice(0, 30).map((a, i) => {
+                  const actor = memberById[a.actorId];
+                  return (
+                    <View key={a.id}>
+                      {i > 0 ? (
+                        <View
+                          style={{
+                            height: StyleSheet.hairlineWidth,
+                            backgroundColor: c.border,
+                          }}
+                        />
+                      ) : null}
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 10,
+                          paddingVertical: 10,
+                        }}
+                      >
+                        {actor ? (
+                          <Avatar
+                            initials={actor.initials}
+                            color={actor.avatarColor}
+                            size={28}
+                          />
+                        ) : null}
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={{
+                              fontFamily: "Inter_500Medium",
+                              fontSize: 13,
+                              color: c.foreground,
+                            }}
+                          >
+                            {a.summary}
+                          </Text>
+                          <Text
+                            style={{
+                              fontFamily: "Inter_400Regular",
+                              fontSize: 11,
+                              color: c.mutedForeground,
+                              marginTop: 2,
+                            }}
+                          >
+                            {actor?.name ?? "—"} •{" "}
+                            {new Date(a.at).toLocaleString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "numeric",
+                              minute: "2-digit",
+                            })}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })}
+              </Card>
+            )}
+          </View>
+        ) : null}
+      </ScrollView>
+
+      {/* Edit member modal */}
+      <Modal
+        visible={!!editing}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setEditing(null)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "flex-end",
+          }}
+          onPress={() => setEditing(null)}
+        >
+          {editing ? (
+            <Pressable
+              onPress={() => {}}
+              style={{
+                backgroundColor: c.background,
+                borderTopLeftRadius: 24,
+                borderTopRightRadius: 24,
+                padding: 20,
+                paddingBottom: insets.bottom + 20,
+                gap: 12,
+                maxHeight: "92%",
+              }}
+            >
+              <View
+                style={{
+                  width: 36,
+                  height: 4,
+                  borderRadius: 2,
+                  backgroundColor: c.border,
+                  alignSelf: "center",
+                }}
+              />
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ gap: 12, paddingBottom: 8 }}
+              >
+                <Text
+                  style={{
+                    fontFamily: "Inter_700Bold",
+                    fontSize: 22,
+                    color: c.foreground,
+                  }}
+                >
+                  Edit {editing.name}
+                </Text>
+                <TextInput
+                  value={editName}
+                  onChangeText={setEditName}
+                  style={styles.input}
+                  placeholder="Name"
+                  placeholderTextColor={c.mutedForeground}
+                />
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Role
+                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {ROLES.map((r) => {
+                    const active = editRole === r;
+                    return (
+                      <Pressable
+                        key={r}
+                        onPress={() => setEditRole(r)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          borderRadius: 999,
+                          backgroundColor: active ? c.foreground : c.muted,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: "Inter_600SemiBold",
+                            fontSize: 12,
+                            color: active ? c.background : c.foreground,
+                          }}
+                        >
+                          {ROLE_LABEL[r]}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Dietary tags (comma separated)
+                </Text>
+                <TextInput
+                  value={dietary}
+                  onChangeText={setDietary}
+                  style={styles.input}
+                  placeholder="low-carb, no-pork"
+                  placeholderTextColor={c.mutedForeground}
+                />
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Dislikes
+                </Text>
+                <TextInput
+                  value={dislikes}
+                  onChangeText={setDislikes}
+                  style={styles.input}
+                  placeholder="mushrooms, spicy"
+                  placeholderTextColor={c.mutedForeground}
+                />
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Loves
+                </Text>
+                <TextInput
+                  value={likes}
+                  onChangeText={setLikes}
+                  style={styles.input}
+                  placeholder="bacon, snacks"
+                  placeholderTextColor={c.mutedForeground}
+                />
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Fallback foods
+                </Text>
+                <TextInput
+                  value={fallbacks}
+                  onChangeText={setFallbacks}
+                  style={styles.input}
+                  placeholder="cereal, pb&j"
+                  placeholderTextColor={c.mutedForeground}
+                />
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Notes
+                </Text>
+                <TextInput
+                  value={editNotes}
+                  onChangeText={setEditNotes}
+                  style={[styles.input, { minHeight: 70 }]}
+                  multiline
+                  placeholder="Anything else worth remembering"
+                  placeholderTextColor={c.mutedForeground}
+                />
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+                  <PillButton
+                    label="Cancel"
+                    variant="ghost"
+                    onPress={() => setEditing(null)}
+                    style={{ flex: 1, justifyContent: "center" }}
+                  />
+                  <PillButton
+                    label="Save"
+                    icon="check"
+                    onPress={saveEdit}
+                    style={{ flex: 1, justifyContent: "center" }}
+                  />
+                </View>
+              </ScrollView>
+            </Pressable>
+          ) : null}
+        </Pressable>
+      </Modal>
+
+      {/* New request modal */}
+      <Modal
+        visible={showRequest}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowRequest(false)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "flex-end",
+          }}
+          onPress={() => setShowRequest(false)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: c.background,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 20,
+              paddingBottom: insets.bottom + 20,
+              gap: 12,
+            }}
+          >
+            <View
+              style={{
+                width: 36,
+                height: 4,
+                borderRadius: 2,
+                backgroundColor: c.border,
+                alignSelf: "center",
+              }}
+            />
+            <Text
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: 20,
+                color: c.foreground,
+              }}
+            >
+              Submit a request
+            </Text>
+            <Text
+              style={{
+                fontFamily: "Inter_400Regular",
+                fontSize: 12.5,
+                color: c.mutedForeground,
+              }}
+            >
+              {canApprove
+                ? "Even managers submit requests so the household has a record."
+                : "A manager will review and approve."}
+            </Text>
+            <TextInput
+              placeholder="What do you want?"
+              placeholderTextColor={c.mutedForeground}
+              value={requestTitle}
+              onChangeText={setRequestTitle}
+              style={styles.input}
+            />
+            <TextInput
+              placeholder="Why? Any details?"
+              placeholderTextColor={c.mutedForeground}
+              value={requestDetail}
+              onChangeText={setRequestDetail}
+              multiline
+              style={[styles.input, { minHeight: 60 }]}
+            />
+            <TextInput
+              placeholder="Estimated price"
+              placeholderTextColor={c.mutedForeground}
+              value={requestPrice}
+              onChangeText={setRequestPrice}
+              keyboardType="decimal-pad"
+              style={styles.input}
+            />
+            <Text
+              style={{
+                fontFamily: "Inter_500Medium",
+                fontSize: 11,
+                color: c.mutedForeground,
+                textTransform: "uppercase",
+                letterSpacing: 0.6,
+              }}
+            >
+              Suggested store
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {household.stores.map((s) => {
+                const active = requestStore === s.id;
+                return (
+                  <Pressable
+                    key={s.id}
+                    onPress={() => setRequestStore(s.id)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 999,
+                      backgroundColor: active ? s.color : c.muted,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: "Inter_600SemiBold",
+                        fontSize: 12,
+                        color: active ? "#fff" : c.foreground,
+                      }}
+                    >
+                      {s.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+              <PillButton
+                label="Cancel"
+                variant="ghost"
+                onPress={() => setShowRequest(false)}
+                style={{ flex: 1, justifyContent: "center" }}
+              />
+              <PillButton
+                label="Submit"
+                icon="send"
+                onPress={submitNewRequest}
+                disabled={!requestTitle.trim()}
+                style={{ flex: 1, justifyContent: "center" }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
+  );
+}
