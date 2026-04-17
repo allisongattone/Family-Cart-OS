@@ -26,6 +26,8 @@ export type Member = {
   fallbacks: string[]; // safe foods if nothing else works
   notes?: string;
   notify: boolean;
+  // Manager-granted extra powers on top of the member's role defaults.
+  extraCapabilities?: import("./permissions").Capability[];
 };
 
 export type Store = {
@@ -178,6 +180,12 @@ export type Task = {
   done: boolean;
 };
 
+export type ApprovalVote = {
+  memberId: string;
+  vote: "up" | "down";
+  at: string;
+};
+
 export type Approval = {
   id: string;
   type: "request" | "budget_change";
@@ -189,6 +197,7 @@ export type Approval = {
   decidedById?: string;
   decidedAt?: string;
   decisionNote?: string;
+  votes?: ApprovalVote[];
   // For requests:
   cartItemDraft?: Partial<CartItem> & { name: string; storeId: string };
 };

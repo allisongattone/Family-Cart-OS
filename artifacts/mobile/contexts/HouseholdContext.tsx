@@ -11,7 +11,7 @@ import React, {
 
 import { seedHousehold } from "@/data/seed";
 import { generatePlan } from "@/data/planner";
-import { can, type Capability } from "@/data/permissions";
+import { memberCan, type Capability } from "@/data/permissions";
 import type {
   Approval,
   CartItem,
@@ -79,6 +79,11 @@ type Ctx = {
     decision: "approved" | "denied",
     note?: string,
   ) => void;
+  castVote: (approvalId: string, vote: "up" | "down") => void;
+
+  // capability grants
+  grantCapability: (memberId: string, cap: Capability) => void;
+  revokeCapability: (memberId: string, cap: Capability) => void;
 };
 
 const HouseholdContext = createContext<Ctx | null>(null);
@@ -131,7 +136,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     const h = householdRef.current;
     const user = h.members.find((m) => m.id === h.currentUserId);
     if (!user) return false;
-    return can(user.role, capability);
+    return memberCan(user, capability);
   }, []);
 
   const guard = useCallback(
@@ -678,6 +683,69 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     [update, logActivity, guard],
   );
 
+  const castVote = useCallback(
+    (approvalId: string, vote: "up" | "down") =>
+      guard("vote", () =>
+        update((h) => {
+          const at = new Date().toISOString();
+          return {
+            ...h,
+            approvals: h.approvals.map((a) => {
+              if (a.id !== approvalId) return a;
+              const others = (a.votes ?? []).filter(
+                (v) => v.memberId !== h.currentUserId,
+              );
+              return {
+                ...a,
+                votes: [...others, { memberId: h.currentUserId, vote, at }],
+              };
+            }),
+          };
+        }),
+      ),
+    [update, guard],
+  );
+
+  const grantCapability = useCallback(
+    (memberId: string, cap: Capability) =>
+      guard("manage_members", () =>
+        update((h) => ({
+          ...h,
+          members: h.members.map((m) =>
+            m.id === memberId
+              ? {
+                  ...m,
+                  extraCapabilities: Array.from(
+                    new Set([...(m.extraCapabilities ?? []), cap]),
+                  ),
+                }
+              : m,
+          ),
+        })),
+      ),
+    [update, guard],
+  );
+
+  const revokeCapability = useCallback(
+    (memberId: string, cap: Capability) =>
+      guard("manage_members", () =>
+        update((h) => ({
+          ...h,
+          members: h.members.map((m) =>
+            m.id === memberId
+              ? {
+                  ...m,
+                  extraCapabilities: (m.extraCapabilities ?? []).filter(
+                    (c) => c !== cap,
+                  ),
+                }
+              : m,
+          ),
+        })),
+      ),
+    [update, guard],
+  );
+
   const value: Ctx = {
     household,
     ready,
@@ -708,6 +776,9 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     removeMember,
     submitRequest,
     decideApproval,
+    castVote,
+    grantCapability,
+    revokeCapability,
   };
 
   return (

@@ -23,7 +23,7 @@ import {
   SectionHeader,
 } from "@/components/ui";
 import { useHousehold } from "@/contexts/HouseholdContext";
-import { can } from "@/data/permissions";
+import { GRANTABLE, memberCan } from "@/data/permissions";
 import { ROLE_LABEL, type Member, type Role } from "@/data/types";
 import { useColors } from "@/hooks/useColors";
 
@@ -67,6 +67,9 @@ export default function FamilyScreen() {
     upsertMember,
     decideApproval,
     submitRequest,
+    castVote,
+    grantCapability,
+    revokeCapability,
     resetDemo,
   } = useHousehold();
 
@@ -88,12 +91,9 @@ export default function FamilyScreen() {
     .filter((a) => a.status !== "pending")
     .slice(0, 10);
 
-  const canApprove = can(currentUser.role, "approve_requests");
-
-  const editingDietary = editing?.dietary.join(", ") ?? "";
-  const editingDislikes = editing?.dislikes.join(", ") ?? "";
-  const editingLikes = editing?.likes.join(", ") ?? "";
-  const editingFallbacks = editing?.fallbacks.join(", ") ?? "";
+  const canApprove = memberCan(currentUser, "approve_requests");
+  const canVote = memberCan(currentUser, "vote");
+  const canManageMembers = memberCan(currentUser, "manage_members");
 
   const [dietary, setDietary] = useState("");
   const [dislikes, setDislikes] = useState("");
@@ -507,52 +507,99 @@ export default function FamilyScreen() {
                           ) : null}
                         </View>
                       </View>
-                      {canApprove ? (
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            gap: 8,
-                            marginTop: 12,
-                            justifyContent: "flex-end",
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <PillButton
-                            label="Revise"
-                            variant="ghost"
-                            small
-                            icon="edit-3"
-                            onPress={() => {
-                              setRevising(a.id);
-                              setReviseNote("");
-                            }}
-                          />
-                          <PillButton
-                            label="Deny"
-                            variant="ghost"
-                            small
-                            onPress={() => decideApproval(a.id, "denied")}
-                          />
-                          <PillButton
-                            label="Approve"
-                            small
-                            icon="check"
-                            onPress={() => decideApproval(a.id, "approved")}
-                          />
-                        </View>
-                      ) : (
-                        <Text
-                          style={{
-                            fontFamily: "Inter_500Medium",
-                            fontSize: 12,
-                            color: c.mutedForeground,
-                            marginTop: 10,
-                            textAlign: "right",
-                          }}
-                        >
-                          Waiting on a manager…
-                        </Text>
-                      )}
+                      {(() => {
+                        const ups = (a.votes ?? []).filter(
+                          (v) => v.vote === "up",
+                        );
+                        const downs = (a.votes ?? []).filter(
+                          (v) => v.vote === "down",
+                        );
+                        const myVote = (a.votes ?? []).find(
+                          (v) => v.memberId === currentUser.id,
+                        )?.vote;
+                        return (
+                          <View style={{ marginTop: 10, gap: 8 }}>
+                            {ups.length + downs.length > 0 ? (
+                              <Text
+                                style={{
+                                  fontFamily: "Inter_500Medium",
+                                  fontSize: 11.5,
+                                  color: c.mutedForeground,
+                                }}
+                              >
+                                {ups.length} for · {downs.length} against
+                              </Text>
+                            ) : null}
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                gap: 8,
+                                justifyContent: "flex-end",
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              {canVote && !canApprove ? (
+                                <>
+                                  <PillButton
+                                    label={myVote === "down" ? "Voted no" : "Vote no"}
+                                    variant={myVote === "down" ? "primary" : "ghost"}
+                                    small
+                                    icon="thumbs-down"
+                                    onPress={() => castVote(a.id, "down")}
+                                  />
+                                  <PillButton
+                                    label={myVote === "up" ? "Voted yes" : "Vote yes"}
+                                    variant={myVote === "up" ? "primary" : "ghost"}
+                                    small
+                                    icon="thumbs-up"
+                                    onPress={() => castVote(a.id, "up")}
+                                  />
+                                </>
+                              ) : null}
+                              {canApprove ? (
+                                <>
+                                  <PillButton
+                                    label="Revise"
+                                    variant="ghost"
+                                    small
+                                    icon="edit-3"
+                                    onPress={() => {
+                                      setRevising(a.id);
+                                      setReviseNote("");
+                                    }}
+                                  />
+                                  <PillButton
+                                    label="Deny"
+                                    variant="ghost"
+                                    small
+                                    onPress={() =>
+                                      decideApproval(a.id, "denied")
+                                    }
+                                  />
+                                  <PillButton
+                                    label="Approve"
+                                    small
+                                    icon="check"
+                                    onPress={() =>
+                                      decideApproval(a.id, "approved")
+                                    }
+                                  />
+                                </>
+                              ) : !canVote ? (
+                                <Text
+                                  style={{
+                                    fontFamily: "Inter_500Medium",
+                                    fontSize: 12,
+                                    color: c.mutedForeground,
+                                  }}
+                                >
+                                  Waiting on a manager…
+                                </Text>
+                              ) : null}
+                            </View>
+                          </View>
+                        );
+                      })()}
                     </Card>
                   );
                 })}
@@ -683,7 +730,6 @@ export default function FamilyScreen() {
               }
               return null;
             })()}
-            {household.activity.length === 0 ? null : null}
             {(() => {
               const allowed = FILTERS.find((f) => f.id === activityFilter)!.kinds;
               const filtered =
@@ -944,6 +990,86 @@ export default function FamilyScreen() {
                   placeholder="Anything else worth remembering"
                   placeholderTextColor={c.mutedForeground}
                 />
+
+                {canManageMembers && editing.role !== "manager" ? (
+                  <View style={{ gap: 8 }}>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_500Medium",
+                        fontSize: 11,
+                        color: c.mutedForeground,
+                        textTransform: "uppercase",
+                        letterSpacing: 0.6,
+                      }}
+                    >
+                      Extra powers granted
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_400Regular",
+                        fontSize: 12,
+                        color: c.mutedForeground,
+                      }}
+                    >
+                      Add specific permissions on top of the {ROLE_LABEL[editing.role]} defaults.
+                    </Text>
+                    <View
+                      style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
+                    >
+                      {GRANTABLE.map((cap) => {
+                        const granted = (editing.extraCapabilities ?? []).includes(cap);
+                        const labels: Record<string, string> = {
+                          approve_requests: "Approve requests",
+                          edit_budget: "Edit budget",
+                          edit_pantry: "Edit pantry",
+                          edit_cart: "Edit cart",
+                          edit_plan: "Edit plan",
+                          manage_members: "Manage members",
+                        };
+                        return (
+                          <Pressable
+                            key={cap}
+                            onPress={() => {
+                              if (!editing) return;
+                              if (granted) revokeCapability(editing.id, cap);
+                              else grantCapability(editing.id, cap);
+                              setEditing({
+                                ...editing,
+                                extraCapabilities: granted
+                                  ? (editing.extraCapabilities ?? []).filter(
+                                      (c) => c !== cap,
+                                    )
+                                  : [
+                                      ...(editing.extraCapabilities ?? []),
+                                      cap,
+                                    ],
+                              });
+                            }}
+                            style={{
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              borderRadius: 999,
+                              backgroundColor: granted
+                                ? c.foreground
+                                : c.muted,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: "Inter_600SemiBold",
+                                fontSize: 12,
+                                color: granted ? c.background : c.foreground,
+                              }}
+                            >
+                              {labels[cap] ?? cap}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ) : null}
+
                 <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
                   <PillButton
                     label="Cancel"
