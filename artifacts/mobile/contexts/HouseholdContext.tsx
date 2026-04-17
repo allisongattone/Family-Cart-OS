@@ -409,7 +409,9 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
-      // Plan ingredients missing from pantry → add to cart
+      // Plan ingredients missing from pantry → add to cart.
+      // If a pantry record exists, use its details; otherwise fall back to a
+      // name-only line so the planner never silently drops a needed item.
       for (const pl of h.plan) {
         const meal = h.meals.find((m) => m.id === pl.mealId);
         if (!meal) continue;
@@ -417,18 +419,45 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
           const item = h.pantry.find(
             (pi) => pi.name.toLowerCase() === ing.toLowerCase(),
           );
-          if (!item) continue;
-          if (item.stock > item.lowThreshold) continue;
-          // dedupe
+
+          if (item && item.stock > item.lowThreshold) continue;
+
+          // De-dupe by pantry id when possible, otherwise by name.
+          const dupBy = (c: { pantryItemId?: string; name: string }) =>
+            item
+              ? c.pantryItemId === item.id
+              : c.name.toLowerCase() === ing.toLowerCase();
           if (
             h.cart.some(
-              (c) =>
-                c.pantryItemId === item.id && c.status !== "purchased",
+              (c) => dupBy(c) && c.status !== "purchased",
             ) ||
-            adds.some((c) => c.pantryItemId === item.id)
+            adds.some(dupBy)
           ) {
             continue;
           }
+
+          if (!item) {
+            // Name-only fallback for ingredients with no pantry record yet.
+            const niceName = ing
+              .split(" ")
+              .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+              .join(" ");
+            adds.push({
+              id: newId("c"),
+              name: niceName,
+              category: "pantry",
+              storeId: h.stores[0]!.id,
+              qty: 1,
+              unit: "ct",
+              estimatedPrice: 0,
+              priority: "must",
+              status: "approved",
+              source: "plan",
+              addedAt: new Date().toISOString(),
+            });
+            continue;
+          }
+
           adds.push({
             id: newId("c"),
             name: item.name,

@@ -23,6 +23,7 @@ import {
   SectionHeader,
 } from "@/components/ui";
 import { useHousehold } from "@/contexts/HouseholdContext";
+import { router } from "expo-router";
 import {
   CATEGORY_LABEL,
   type ItemCategory,
@@ -270,6 +271,7 @@ export default function PantryScreen() {
                   <Pressable
                     key={item.id}
                     onPress={() => setEditing(item)}
+                    onLongPress={() => router.push(`/pantry-item/${item.id}`)}
                     style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
                   >
                     <Card>

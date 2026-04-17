@@ -179,6 +179,85 @@ export const planEstimatedCost = (
   return total;
 };
 
+// Weekly household-essentials plan: non-food staples (cleaning, paper, hygiene)
+// that need attention this week, ranked by urgency (out of stock first, then
+// auto-add staples below threshold, then approaching expiration).
+export type HouseholdEssentialPlan = {
+  itemId: string;
+  name: string;
+  reason: "out" | "low" | "expiring";
+  suggestedQty: number;
+  storeId?: string;
+};
+
+export const planHouseholdEssentials = (
+  household: Household,
+): HouseholdEssentialPlan[] => {
+  const out: HouseholdEssentialPlan[] = [];
+  const HOUSEHOLD_CATS = new Set(["household", "personal_care"]);
+  const today = Date.now();
+  const sevenDays = 7 * 24 * 60 * 60 * 1000;
+
+  for (const p of household.pantry) {
+    const isEssential =
+      p.location === "household" || HOUSEHOLD_CATS.has(p.category);
+    if (!isEssential) continue;
+
+    let reason: HouseholdEssentialPlan["reason"] | null = null;
+    if (p.stock <= 0) reason = "out";
+    else if (p.recurringStaple && p.stock <= p.lowThreshold) reason = "low";
+    else if (
+      p.expiresAt &&
+      new Date(p.expiresAt).getTime() - today < sevenDays
+    )
+      reason = "expiring";
+
+    if (!reason) continue;
+    out.push({
+      itemId: p.id,
+      name: p.name,
+      reason,
+      suggestedQty: Math.max(1, Math.ceil(p.capacity - p.stock)),
+      storeId: p.preferredStoreId,
+    });
+  }
+
+  const order = { out: 0, low: 1, expiring: 2 } as const;
+  return out.sort((a, b) => order[a.reason] - order[b.reason]);
+};
+
+// Microwave kit: meals already in the planned week that can be reheated /
+// microwaved for the busiest days. Useful for after-school snacks, late shifts,
+// and the "low effort" night.
+export type MicrowaveKitEntry = {
+  planId: string;
+  day: number;
+  slot: MealSlot;
+  mealId: string;
+  mealName: string;
+};
+
+export const planMicrowaveKit = (
+  household: Household,
+): MicrowaveKitEntry[] => {
+  const out: MicrowaveKitEntry[] = [];
+  for (const pl of household.plan) {
+    const meal = household.meals.find((m) => m.id === pl.mealId);
+    if (!meal) continue;
+    if (!meal.microwaveable) continue;
+    out.push({
+      planId: pl.id,
+      day: pl.day,
+      slot: pl.slot,
+      mealId: meal.id,
+      mealName: meal.name,
+    });
+  }
+  return out.sort((a, b) =>
+    a.day === b.day ? SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot) : a.day - b.day,
+  );
+};
+
 export const missingIngredients = (
   plan: PlannedMeal[],
   household: Household,

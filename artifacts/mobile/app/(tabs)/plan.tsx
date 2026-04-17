@@ -21,8 +21,15 @@ import {
   SectionHeader,
 } from "@/components/ui";
 import { useHousehold } from "@/contexts/HouseholdContext";
-import { compatibility, missingIngredients, planEstimatedCost } from "@/data/planner";
+import {
+  compatibility,
+  missingIngredients,
+  planEstimatedCost,
+  planHouseholdEssentials,
+  planMicrowaveKit,
+} from "@/data/planner";
 import { MEAL_LABEL, type MealSlot } from "@/data/types";
+import { router } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -60,6 +67,16 @@ export default function PlanScreen() {
 
   const missing = useMemo(
     () => missingIngredients(household.plan, household),
+    [household],
+  );
+
+  const microwaveKit = useMemo(
+    () => planMicrowaveKit(household),
+    [household],
+  );
+
+  const householdEssentials = useMemo(
+    () => planHouseholdEssentials(household),
     [household],
   );
 
@@ -463,6 +480,137 @@ export default function PlanScreen() {
               </Card>
             );
           })}
+        </View>
+
+        <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+          <SectionHeader
+            title="Microwave kit"
+            subtitle="Reheat-ready meals already in this week's plan"
+          />
+          <Card>
+            {microwaveKit.length === 0 ? (
+              <EmptyState
+                icon="zap"
+                title="Nothing reheatable yet"
+                body="Pick microwaveable meals (or switch to low-effort) and they'll show up here."
+              />
+            ) : (
+              microwaveKit.map((mk, i) => (
+                <Pressable
+                  key={mk.planId}
+                  onPress={() => router.push(`/plan-meal/${mk.planId}`)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    paddingVertical: 10,
+                    borderBottomWidth:
+                      i < microwaveKit.length - 1 ? StyleSheet.hairlineWidth : 0,
+                    borderBottomColor: c.border,
+                  }}
+                >
+                  <Feather name="zap" size={16} color={c.accent} />
+                  <View style={{ flex: 1, marginLeft: 10 }}>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_600SemiBold",
+                        fontSize: 14,
+                        color: c.foreground,
+                      }}
+                    >
+                      {mk.mealName}
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: "Inter_400Regular",
+                        fontSize: 12,
+                        color: c.mutedForeground,
+                        marginTop: 2,
+                      }}
+                    >
+                      {DAYS[mk.day]} · {MEAL_LABEL[mk.slot]}
+                    </Text>
+                  </View>
+                  <Feather name="chevron-right" size={18} color={c.mutedForeground} />
+                </Pressable>
+              ))
+            )}
+          </Card>
+        </View>
+
+        <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+          <SectionHeader
+            title="Household essentials this week"
+            subtitle="Non-food staples to top up alongside groceries"
+          />
+          <Card>
+            {householdEssentials.length === 0 ? (
+              <EmptyState
+                icon="check-circle"
+                title="All stocked"
+                body="No household items need attention this week."
+              />
+            ) : (
+              householdEssentials.map((he, i) => {
+                const tone =
+                  he.reason === "out"
+                    ? "danger"
+                    : he.reason === "low"
+                      ? "warn"
+                      : "muted";
+                const label =
+                  he.reason === "out"
+                    ? "Out"
+                    : he.reason === "low"
+                      ? "Low"
+                      : "Expiring";
+                return (
+                  <Pressable
+                    key={he.itemId}
+                    onPress={() => router.push(`/pantry-item/${he.itemId}`)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      paddingVertical: 10,
+                      borderBottomWidth:
+                        i < householdEssentials.length - 1
+                          ? StyleSheet.hairlineWidth
+                          : 0,
+                      borderBottomColor: c.border,
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={{
+                          fontFamily: "Inter_600SemiBold",
+                          fontSize: 14,
+                          color: c.foreground,
+                        }}
+                      >
+                        {he.name}
+                      </Text>
+                      <Text
+                        style={{
+                          fontFamily: "Inter_400Regular",
+                          fontSize: 12,
+                          color: c.mutedForeground,
+                          marginTop: 2,
+                        }}
+                      >
+                        Suggested qty {he.suggestedQty}
+                      </Text>
+                    </View>
+                    <Badge label={label} tone={tone as any} />
+                    <Feather
+                      name="chevron-right"
+                      size={18}
+                      color={c.mutedForeground}
+                      style={{ marginLeft: 8 }}
+                    />
+                  </Pressable>
+                );
+              })
+            )}
+          </Card>
         </View>
 
         <View style={{ paddingHorizontal: 20, marginTop: 12 }}>

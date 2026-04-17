@@ -24,6 +24,7 @@ import {
 } from "@/components/ui";
 import { useHousehold } from "@/contexts/HouseholdContext";
 import { GRANTABLE, memberCan } from "@/data/permissions";
+import { router } from "expo-router";
 import { ROLE_LABEL, type Member, type Role } from "@/data/types";
 import { useColors } from "@/hooks/useColors";
 
@@ -300,7 +301,8 @@ export default function FamilyScreen() {
               {household.members.map((m) => (
                 <Pressable
                   key={m.id}
-                  onPress={() => openEdit(m)}
+                  onPress={() => router.push(`/member/${m.id}`)}
+                  onLongPress={() => openEdit(m)}
                   style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
                 >
                   <Card>
