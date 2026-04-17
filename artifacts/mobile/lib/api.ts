@@ -86,7 +86,23 @@ export type AuthResponse = {
   token: string;
   householdId: string;
   memberId: string;
+  inviteCode: string;
   version: number;
+};
+
+export type SignupMemberInput = {
+  name: string;
+  age: number;
+  role: "co_admin" | "adult" | "teen" | "child";
+  invitePreference: "now" | "later";
+  email?: string;
+};
+
+export type SignupInput = {
+  householdName: string;
+  creatorName: string;
+  inviteOthers: boolean;
+  members: SignupMemberInput[];
 };
 
 export type HouseholdResponse = {
@@ -103,7 +119,7 @@ export type VersionResponse = {
 };
 
 export const api = {
-  signup: (input: { code: string; household: unknown; memberName: string }) =>
+  signup: (input: SignupInput) =>
     apiFetch<AuthResponse>("/household-auth/signup", {
       method: "POST",
       body: input,

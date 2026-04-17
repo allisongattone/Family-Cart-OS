@@ -10,6 +10,7 @@ import React, {
 } from "react";
 
 import { useHouseholdAuth } from "@/contexts/AuthContext";
+import { emptyHousehold } from "@/data/household-factory";
 import { seedHousehold } from "@/data/seed";
 import { generatePlan } from "@/data/planner";
 import { memberCan, type Capability } from "@/data/permissions";
@@ -105,7 +106,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
 }) => {
   const { auth } = useHouseholdAuth();
 
-  const [household, setHousehold] = useState<Household>(() => seedHousehold());
+  const [household, setHousehold] = useState<Household>(() => emptyHousehold());
   const [ready, setReady] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>("idle");
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);

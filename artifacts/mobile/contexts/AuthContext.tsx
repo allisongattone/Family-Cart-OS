@@ -8,7 +8,7 @@ import React, {
   useState,
 } from "react";
 
-import { api } from "@/lib/api";
+import { api, type AuthResponse, type SignupInput } from "@/lib/api";
 
 const AUTH_KEY = "fco.auth.v1";
 
@@ -16,17 +16,20 @@ export type HouseholdAuthState = {
   token: string;
   householdId: string;
   memberId: string;
-  code: string;
+  code: string; // invite code used to join (server-generated for new households)
 };
 
 type Ctx = {
   ready: boolean;
   auth: HouseholdAuthState | null;
-  signUp: (input: {
-    code: string;
-    memberName: string;
-    household: unknown;
-  }) => Promise<void>;
+  // Create a new household. Returns the server response (including the
+  // generated invite credential) WITHOUT yet committing the auth state, so
+  // the caller can show the invite credential to the owner before navigating
+  // away from the sign-in screen.
+  createHousehold: (input: SignupInput) => Promise<AuthResponse>;
+  // Commit a previously fetched signup result, persisting the session and
+  // letting downstream gates navigate the owner into their household.
+  commitAuth: (result: AuthResponse) => Promise<void>;
   signIn: (input: { code: string; memberName: string }) => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -65,14 +68,18 @@ export const HouseholdAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
-  const signUp = useCallback<Ctx["signUp"]>(
-    async ({ code, memberName, household }) => {
-      const res = await api.signup({ code, memberName, household });
+  const createHousehold = useCallback<Ctx["createHousehold"]>(
+    async (input) => api.signup(input),
+    [],
+  );
+
+  const commitAuth = useCallback<Ctx["commitAuth"]>(
+    async (result) => {
       await persist({
-        token: res.token,
-        householdId: res.householdId,
-        memberId: res.memberId,
-        code: code.trim().toLowerCase(),
+        token: result.token,
+        householdId: result.householdId,
+        memberId: result.memberId,
+        code: result.inviteCode,
       });
     },
     [persist],
@@ -85,7 +92,7 @@ export const HouseholdAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         token: res.token,
         householdId: res.householdId,
         memberId: res.memberId,
-        code: code.trim().toLowerCase(),
+        code: res.inviteCode,
       });
     },
     [persist],
@@ -104,11 +111,22 @@ export const HouseholdAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [auth, persist]);
 
   const value = useMemo<Ctx>(
-    () => ({ ready, auth, signUp, signIn, signOut }),
-    [ready, auth, signUp, signIn, signOut],
+    () => ({
+      ready,
+      auth,
+      createHousehold,
+      commitAuth,
+      signIn,
+      signOut,
+    }),
+    [ready, auth, createHousehold, commitAuth, signIn, signOut],
   );
 
-  return <HouseholdAuthContext.Provider value={value}>{children}</HouseholdAuthContext.Provider>;
+  return (
+    <HouseholdAuthContext.Provider value={value}>
+      {children}
+    </HouseholdAuthContext.Provider>
+  );
 };
 
 export const useHouseholdAuth = (): Ctx => {

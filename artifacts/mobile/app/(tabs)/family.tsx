@@ -477,9 +477,9 @@ export default function FamilyScreen() {
                   fontFamily: "Inter_500Medium",
                 }}
               >
-                Household code:{" "}
-                <Text style={{ fontFamily: "Inter_600SemiBold" }}>
-                  {auth.code}
+                Invite code:{" "}
+                <Text style={{ fontFamily: "Inter_600SemiBold" }} selectable>
+                  {household.inviteCode ?? auth.code}
                 </Text>{" "}
                 · {syncStatusLabel(syncState, lastSyncedAt)}
               </Text>
