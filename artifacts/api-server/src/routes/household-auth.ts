@@ -232,7 +232,17 @@ router.post("/household-auth/signup", async (req, res) => {
     weeklyBudget: 0,
     currentUserId: ownerId,
     members: [owner, ...plannedMembers],
-    stores: [],
+    // Seed a single neutral store so the cart/pantry/family UIs (which assume
+    // at least one store exists for "preferred store" selectors) keep working
+    // for fresh households. Owners can rename or add more in store settings.
+    stores: [
+      {
+        id: `s_${crypto.randomBytes(4).toString("hex")}`,
+        name: "My Store",
+        shortName: "Store",
+        color: "#3f7d5b",
+      },
+    ],
     pantry: [],
     cart: [],
     meals: [],
