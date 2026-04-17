@@ -23,7 +23,16 @@ export const emptyHousehold = (): Household => ({
   weeklyBudget: 0,
   currentUserId: placeholderMember.id,
   members: [placeholderMember],
-  stores: [],
+  // Placeholder store so screens that index `stores[0]` during the brief
+  // window before the real household hydrates from cache/server don't crash.
+  stores: [
+    {
+      id: "s_placeholder",
+      name: "Store",
+      shortName: "Store",
+      color: "#3f7d5b",
+    },
+  ],
   pantry: [],
   cart: [],
   meals: [],
