@@ -9,6 +9,7 @@ import React, {
   useState,
 } from "react";
 
+import { useHouseholdAuth } from "@/contexts/AuthContext";
 import { seedHousehold } from "@/data/seed";
 import { generatePlan } from "@/data/planner";
 import { memberCan, type Capability } from "@/data/permissions";
@@ -22,11 +23,16 @@ import type {
   StoreRun,
   Task,
 } from "@/data/types";
+import { api, ApiError } from "@/lib/api";
 
-const STORAGE_KEY = "fco.household.v3";
+const CACHE_KEY_PREFIX = "fco.household.cache.";
+const PUSH_DEBOUNCE_MS = 600;
+const POLL_INTERVAL_MS = 3000;
 
 const newId = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+type SyncState = "idle" | "syncing" | "offline" | "error";
 
 type Ctx = {
   household: Household;
@@ -34,6 +40,10 @@ type Ctx = {
   currentUser: Member;
   setCurrentUser: (id: string) => void;
   resetDemo: () => void;
+
+  // sync
+  syncState: SyncState;
+  lastSyncedAt: string | null;
 
   // permissions
   canDo: (cap: Capability) => boolean;
@@ -93,46 +103,215 @@ const HouseholdContext = createContext<Ctx | null>(null);
 export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { auth } = useHouseholdAuth();
+
   const [household, setHousehold] = useState<Household>(() => seedHousehold());
   const [ready, setReady] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>("idle");
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
-  // Load from storage
+  const cacheKey = auth ? `${CACHE_KEY_PREFIX}${auth.householdId}` : null;
+
+  // Track the server's known version to allow last-write-wins sync.
+  const versionRef = useRef<number>(0);
+
+  // Latest household always available for async operations (push, etc.)
+  const householdRef = useRef(household);
   useEffect(() => {
+    householdRef.current = household;
+  }, [household]);
+
+  // Snapshot of the last household data successfully pushed to the server,
+  // so we can detect "no real changes" and avoid useless network traffic.
+  const lastPushedJsonRef = useRef<string>("");
+
+  // While a local push is in-flight (or pending in debounce), suppress
+  // remote-state replacement so we don't clobber the user's edits.
+  const pendingPushRef = useRef(false);
+  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pushInFlightRef = useRef(false);
+  const pushAgainRef = useRef(false);
+
+  // ---- Hydration: load cache, then fetch from server ----
+  useEffect(() => {
+    if (!auth) {
+      setReady(true);
+      return;
+    }
+    setReady(false);
     let mounted = true;
+    const ac = new AbortController();
     (async () => {
+      // Try cache first for instant render
       try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        const raw = await AsyncStorage.getItem(
+          `${CACHE_KEY_PREFIX}${auth.householdId}`,
+        );
         if (raw && mounted) {
-          const parsed = JSON.parse(raw) as Household;
-          setHousehold(parsed);
+          const parsed = JSON.parse(raw) as {
+            data: Household;
+            version: number;
+          };
+          if (parsed?.data) {
+            setHousehold({ ...parsed.data, currentUserId: auth.memberId });
+            versionRef.current = parsed.version ?? 0;
+            lastPushedJsonRef.current = JSON.stringify(parsed.data);
+          }
         }
       } catch {
         // ignore
+      }
+
+      // Then pull authoritative from server
+      try {
+        const res = await api.getHousehold(
+          auth.householdId,
+          auth.token,
+          ac.signal,
+        );
+        if (!mounted) return;
+        const data = res.data as Household;
+        const next: Household = { ...data, currentUserId: auth.memberId };
+        setHousehold(next);
+        versionRef.current = res.version;
+        lastPushedJsonRef.current = JSON.stringify(data);
+        setLastSyncedAt(res.updatedAt);
+        setSyncState("idle");
+      } catch (err) {
+        if (!mounted) return;
+        if ((err as ApiError).status === 401) {
+          // session invalid; AuthProvider will handle re-auth via UI.
+        } else {
+          setSyncState("offline");
+        }
       } finally {
         if (mounted) setReady(true);
       }
     })();
+
     return () => {
       mounted = false;
+      ac.abort();
     };
-  }, []);
+  }, [auth?.householdId, auth?.token, auth?.memberId]);
 
-  // Persist
+  // ---- Cache writes ----
   useEffect(() => {
-    if (!ready) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(household)).catch(() => {});
-  }, [household, ready]);
+    if (!ready || !cacheKey) return;
+    AsyncStorage.setItem(
+      cacheKey,
+      JSON.stringify({ data: household, version: versionRef.current }),
+    ).catch(() => {});
+  }, [household, ready, cacheKey]);
+
+  // ---- Push (debounced) ----
+  const flushPush = useCallback(async () => {
+    if (!auth) return;
+    if (pushInFlightRef.current) {
+      pushAgainRef.current = true;
+      return;
+    }
+    const snapshot = householdRef.current;
+    const json = JSON.stringify(snapshot);
+    if (json === lastPushedJsonRef.current) {
+      pendingPushRef.current = false;
+      return;
+    }
+    pushInFlightRef.current = true;
+    setSyncState("syncing");
+    try {
+      const res = await api.putHousehold(
+        auth.householdId,
+        auth.token,
+        snapshot,
+      );
+      versionRef.current = res.version;
+      lastPushedJsonRef.current = json;
+      setLastSyncedAt(res.updatedAt);
+      setSyncState("idle");
+    } catch (err) {
+      if ((err as ApiError).status === 401) {
+        setSyncState("error");
+      } else {
+        setSyncState("offline");
+      }
+    } finally {
+      pushInFlightRef.current = false;
+      if (pushAgainRef.current) {
+        pushAgainRef.current = false;
+        // immediate retry to flush any changes that landed during the request
+        void flushPush();
+      } else {
+        pendingPushRef.current = false;
+      }
+    }
+  }, [auth?.householdId, auth?.token]);
+
+  const schedulePush = useCallback(() => {
+    if (!auth) return;
+    pendingPushRef.current = true;
+    if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+    pushTimerRef.current = setTimeout(() => {
+      pushTimerRef.current = null;
+      void flushPush();
+    }, PUSH_DEBOUNCE_MS);
+  }, [auth, flushPush]);
+
+  // Schedule a push whenever local state changes after hydration.
+  useEffect(() => {
+    if (!ready || !auth) return;
+    const json = JSON.stringify(household);
+    if (json === lastPushedJsonRef.current) return;
+    schedulePush();
+  }, [household, ready, auth, schedulePush]);
+
+  // ---- Poll for remote changes ----
+  useEffect(() => {
+    if (!auth || !ready) return;
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      // Skip remote pulls while local edits are pending — last-write-wins
+      // means our outgoing push will be authoritative anyway.
+      if (pendingPushRef.current || pushInFlightRef.current) return;
+      try {
+        const v = await api.getVersion(auth.householdId, auth.token);
+        if (cancelled) return;
+        if (v.version > versionRef.current) {
+          const res = await api.getHousehold(auth.householdId, auth.token);
+          if (cancelled) return;
+          // Double check we are still safe to apply
+          if (pendingPushRef.current || pushInFlightRef.current) return;
+          const data = res.data as Household;
+          setHousehold({ ...data, currentUserId: auth.memberId });
+          versionRef.current = res.version;
+          lastPushedJsonRef.current = JSON.stringify(data);
+          setLastSyncedAt(res.updatedAt);
+        }
+        setSyncState("idle");
+      } catch {
+        setSyncState("offline");
+      }
+    };
+    const id = setInterval(tick, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [auth?.householdId, auth?.token, auth?.memberId, ready]);
+
+  // Flush pending push on unmount
+  useEffect(
+    () => () => {
+      if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+    },
+    [],
+  );
 
   const update = useCallback(
     (fn: (h: Household) => Household) => setHousehold(fn),
     [],
   );
-
-  // Keep a synchronous handle on the latest household for capability gating.
-  const householdRef = useRef(household);
-  useEffect(() => {
-    householdRef.current = household;
-  }, [household]);
 
   const isAllowed = useCallback((capability: Capability) => {
     const h = householdRef.current;
@@ -196,9 +375,16 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const resetDemo = useCallback(async () => {
-    await AsyncStorage.removeItem(STORAGE_KEY);
-    setHousehold(seedHousehold());
-  }, []);
+    if (cacheKey) await AsyncStorage.removeItem(cacheKey);
+    const fresh = seedHousehold();
+    const next = auth
+      ? { ...fresh, currentUserId: auth.memberId }
+      : fresh;
+    setHousehold(next);
+    // Force-push the reset state to the server.
+    lastPushedJsonRef.current = "";
+    schedulePush();
+  }, [cacheKey, auth, schedulePush]);
 
   const setBudget = useCallback(
     (n: number) =>
@@ -343,7 +529,6 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   // ---------- Cart ----------
   const addCartItem: Ctx["addCartItem"] = useCallback(
     (item) => {
-      // Limited members & children must go through approvals, not direct add
       if (!isAllowed("edit_cart")) {
         if (__DEV__)
           console.warn(
@@ -352,7 +537,6 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
       update((h) => {
-        // de-dupe by name+store
         if (
           h.cart.some(
             (c) =>
@@ -435,7 +619,6 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       let next = h;
       const adds: CartItem[] = [];
 
-      // Recurring staples below threshold and auto-add → add to cart
       for (const p of h.pantry) {
         if (p.archived) continue;
         if (
@@ -464,9 +647,6 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
-      // Plan ingredients missing from pantry → add to cart.
-      // If a pantry record exists, use its details; otherwise fall back to a
-      // name-only line so the planner never silently drops a needed item.
       for (const pl of h.plan) {
         const meal = h.meals.find((m) => m.id === pl.mealId);
         if (!meal) continue;
@@ -479,7 +659,6 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
 
           if (item && item.stock > item.lowThreshold) continue;
 
-          // De-dupe by pantry id when possible, otherwise by name.
           const dupBy = (c: { pantryItemId?: string; name: string }) =>
             item
               ? c.pantryItemId === item.id
@@ -494,7 +673,6 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
           }
 
           if (!item) {
-            // Name-only fallback for ingredients with no pantry record yet.
             const niceName = ing
               .split(" ")
               .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
@@ -545,7 +723,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       return next;
     });
-  }, [update, logActivity]);
+  }, [update, logActivity, isAllowed]);
 
   // ---------- Plan ----------
   const regeneratePlan = useCallback(
@@ -578,22 +756,23 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   const swapMealAt = useCallback(
     (day: number, slot: PlannedMeal["slot"]) =>
       guard("edit_plan", () =>
-      update((h) => {
-        const others = h.plan.filter(
-          (p) => !(p.day === day && p.slot === slot && !p.pinned),
-        );
-        const replacement = generatePlan(
-          { ...h, plan: others },
-          "medium",
-          others,
-        ).filter((p) => p.day === day && p.slot === slot);
-        return {
-          ...h,
-          plan: [...others, ...replacement].sort((a, b) =>
-            a.day === b.day ? 0 : a.day - b.day,
-          ),
-        };
-      })),
+        update((h) => {
+          const others = h.plan.filter(
+            (p) => !(p.day === day && p.slot === slot && !p.pinned),
+          );
+          const replacement = generatePlan(
+            { ...h, plan: others },
+            "medium",
+            others,
+          ).filter((p) => p.day === day && p.slot === slot);
+          return {
+            ...h,
+            plan: [...others, ...replacement].sort((a, b) =>
+              a.day === b.day ? 0 : a.day - b.day,
+            ),
+          };
+        }),
+      ),
     [update, guard],
   );
 
@@ -711,61 +890,62 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   const decideApproval = useCallback(
     (id: string, decision: "approved" | "denied", note?: string) =>
       guard("approve_requests", () =>
-      update((h) => {
-        const ap = h.approvals.find((a) => a.id === id);
-        if (!ap) return h;
-        let next: Household = {
-          ...h,
-          approvals: h.approvals.map((a) =>
-            a.id === id
-              ? {
-                  ...a,
-                  status: decision,
-                  decidedById: h.currentUserId,
-                  decidedAt: new Date().toISOString(),
-                  decisionNote: note,
-                }
-              : a,
-          ),
-        };
-        if (decision === "approved" && ap.cartItemDraft) {
-          const draft = ap.cartItemDraft;
-          const exists = next.cart.some(
-            (c) =>
-              c.name.toLowerCase() === draft.name.toLowerCase() &&
-              c.storeId === draft.storeId &&
-              c.status !== "purchased",
-          );
-          if (!exists) {
-            next = {
-              ...next,
-              cart: [
-                ...next.cart,
-                {
-                  id: newId("c"),
-                  name: draft.name,
-                  category: draft.category ?? "pantry",
-                  storeId: draft.storeId,
-                  qty: draft.qty ?? 1,
-                  unit: draft.unit ?? "ct",
-                  estimatedPrice: draft.estimatedPrice ?? 0,
-                  priority: draft.priority ?? "nice",
-                  status: "approved",
-                  source: "request",
-                  requestedById: ap.requestedById,
-                  addedAt: new Date().toISOString(),
-                },
-              ],
-            };
+        update((h) => {
+          const ap = h.approvals.find((a) => a.id === id);
+          if (!ap) return h;
+          let next: Household = {
+            ...h,
+            approvals: h.approvals.map((a) =>
+              a.id === id
+                ? {
+                    ...a,
+                    status: decision,
+                    decidedById: h.currentUserId,
+                    decidedAt: new Date().toISOString(),
+                    decisionNote: note,
+                  }
+                : a,
+            ),
+          };
+          if (decision === "approved" && ap.cartItemDraft) {
+            const draft = ap.cartItemDraft;
+            const exists = next.cart.some(
+              (c) =>
+                c.name.toLowerCase() === draft.name.toLowerCase() &&
+                c.storeId === draft.storeId &&
+                c.status !== "purchased",
+            );
+            if (!exists) {
+              next = {
+                ...next,
+                cart: [
+                  ...next.cart,
+                  {
+                    id: newId("c"),
+                    name: draft.name,
+                    category: draft.category ?? "pantry",
+                    storeId: draft.storeId,
+                    qty: draft.qty ?? 1,
+                    unit: draft.unit ?? "ct",
+                    estimatedPrice: draft.estimatedPrice ?? 0,
+                    priority: draft.priority ?? "nice",
+                    status: "approved",
+                    source: "request",
+                    requestedById: ap.requestedById,
+                    addedAt: new Date().toISOString(),
+                  },
+                ],
+              };
+            }
           }
-        }
-        next = logActivity(
-          next,
-          decision === "approved" ? "approval" : "denial",
-          `${decision === "approved" ? "Approved" : "Denied"}: ${ap.title}`,
-        );
-        return next;
-      })),
+          next = logActivity(
+            next,
+            decision === "approved" ? "approval" : "denial",
+            `${decision === "approved" ? "Approved" : "Denied"}: ${ap.title}`,
+          );
+          return next;
+        }),
+      ),
     [update, logActivity, guard],
   );
 
@@ -838,6 +1018,8 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     currentUser,
     setCurrentUser,
     resetDemo,
+    syncState,
+    lastSyncedAt,
     canDo,
     setBudget,
     upsertPantryItem,

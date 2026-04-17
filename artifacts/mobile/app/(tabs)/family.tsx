@@ -22,11 +22,27 @@ import {
   ScreenHeader,
   SectionHeader,
 } from "@/components/ui";
+import { useHouseholdAuth } from "@/contexts/AuthContext";
 import { useHousehold } from "@/contexts/HouseholdContext";
 import { GRANTABLE, memberCan } from "@/data/permissions";
 import { router } from "expo-router";
 import { ROLE_LABEL, type Member, type Role } from "@/data/types";
 import { useColors } from "@/hooks/useColors";
+
+function syncStatusLabel(
+  state: "idle" | "syncing" | "offline" | "error",
+  lastSyncedAt: string | null,
+): string {
+  if (state === "syncing") return "Syncing…";
+  if (state === "offline") return "Offline · changes saved locally";
+  if (state === "error") return "Sync error";
+  if (!lastSyncedAt) return "Synced";
+  const t = new Date(lastSyncedAt);
+  const diff = Math.max(0, Math.round((Date.now() - t.getTime()) / 1000));
+  if (diff < 5) return "Synced just now";
+  if (diff < 60) return `Synced ${diff}s ago`;
+  return `Synced at ${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
 
 const ROLES: Role[] = [
   "manager",
@@ -72,7 +88,10 @@ export default function FamilyScreen() {
     grantCapability,
     revokeCapability,
     resetDemo,
+    syncState,
+    lastSyncedAt,
   } = useHousehold();
+  const { auth, signOut } = useHouseholdAuth();
 
   const [tab, setTab] = useState<Tab>("members");
   const [editing, setEditing] = useState<Member | null>(null);
@@ -424,15 +443,47 @@ export default function FamilyScreen() {
               ))}
             </View>
 
-            <View style={{ marginTop: 20 }}>
+            <View
+              style={{
+                marginTop: 20,
+                flexDirection: "row",
+                justifyContent: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
               <PillButton
                 label="Reset demo data"
                 variant="ghost"
                 icon="rotate-ccw"
                 onPress={resetDemo}
-                style={{ alignSelf: "center" }}
+              />
+              <PillButton
+                label="Sign out"
+                variant="ghost"
+                icon="log-out"
+                onPress={() => {
+                  void signOut();
+                }}
               />
             </View>
+            {auth ? (
+              <Text
+                style={{
+                  marginTop: 12,
+                  textAlign: "center",
+                  fontSize: 11,
+                  color: c.mutedForeground,
+                  fontFamily: "Inter_500Medium",
+                }}
+              >
+                Household code:{" "}
+                <Text style={{ fontFamily: "Inter_600SemiBold" }}>
+                  {auth.code}
+                </Text>{" "}
+                · {syncStatusLabel(syncState, lastSyncedAt)}
+              </Text>
+            ) : null}
           </View>
         ) : null}
 

@@ -6,7 +6,7 @@ import {
   useFonts,
 } from "@expo-google-fonts/inter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Stack } from "expo-router";
+import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import * as SecureStore from "expo-secure-store";
 import { setAuthTokenGetter, setBaseUrl } from "@workspace/api-client-react";
@@ -17,6 +17,10 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import {
+  HouseholdAuthProvider,
+  useHouseholdAuth,
+} from "@/contexts/AuthContext";
 import { HouseholdProvider } from "@/contexts/HouseholdContext";
 import { AuthProvider, useAuth } from "@/lib/auth";
 
@@ -28,10 +32,11 @@ setAuthTokenGetter(() => SecureStore.getItemAsync("auth_session_token"));
 
 const queryClient = new QueryClient();
 
-function RootLayoutNav() {
+function RootStack() {
   return (
     <Stack screenOptions={{ headerBackTitle: "Back" }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="sign-in" options={{ headerShown: false }} />
     </Stack>
   );
 }
@@ -95,7 +100,7 @@ function LoginScreen() {
   );
 }
 
-function AuthGate() {
+function ReplitAuthGate({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
@@ -117,11 +122,25 @@ function AuthGate() {
     return <LoginScreen />;
   }
 
-  return (
-    <HouseholdProvider>
-      <RootLayoutNav />
-    </HouseholdProvider>
-  );
+  return <>{children}</>;
+}
+
+function HouseholdAuthGate({ children }: { children: React.ReactNode }) {
+  const { auth, ready } = useHouseholdAuth();
+  const router = useRouter();
+  const segments = useSegments();
+
+  useEffect(() => {
+    if (!ready) return;
+    const inSignIn = segments[0] === "sign-in";
+    if (!auth && !inSignIn) {
+      router.replace("/sign-in");
+    } else if (auth && inSignIn) {
+      router.replace("/");
+    }
+  }, [auth, ready, segments, router]);
+
+  return <>{children}</>;
 }
 
 export default function RootLayout() {
@@ -147,7 +166,15 @@ export default function RootLayout() {
           <GestureHandlerRootView>
             <KeyboardProvider>
               <AuthProvider>
-                <AuthGate />
+                <ReplitAuthGate>
+                  <HouseholdAuthProvider>
+                    <HouseholdProvider>
+                      <HouseholdAuthGate>
+                        <RootStack />
+                      </HouseholdAuthGate>
+                    </HouseholdProvider>
+                  </HouseholdAuthProvider>
+                </ReplitAuthGate>
               </AuthProvider>
             </KeyboardProvider>
           </GestureHandlerRootView>
