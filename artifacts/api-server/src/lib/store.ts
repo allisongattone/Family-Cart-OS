@@ -82,6 +82,19 @@ function normalizeCode(code: string): string {
   return code.trim().toLowerCase();
 }
 
+// Friendly invite codes. Avoid characters that look alike (0/O, 1/I/L).
+const INVITE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+export function generateInviteCode(): string {
+  const bytes = crypto.randomBytes(8);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += INVITE_ALPHABET[bytes[i]! % INVITE_ALPHABET.length];
+  }
+  // Format as two groups of 4 for readability (e.g. abcd-2xyz).
+  return `${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+
 export async function findHouseholdByCode(
   code: string,
 ): Promise<HouseholdRecord | null> {

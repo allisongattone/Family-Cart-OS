@@ -28,6 +28,23 @@ export type Member = {
   notify: boolean;
   // Manager-granted extra powers on top of the member's role defaults.
   extraCapabilities?: import("./permissions").Capability[];
+  // Planned member who hasn't joined yet (record exists but no session has
+  // been created for them). When `true` the member shows as pending in the UI.
+  invitePending?: boolean;
+  // Email captured during create-household for "invite now" members. Used by
+  // a future email-delivery integration; today it just records intent.
+  inviteEmail?: string;
+};
+
+// User-facing role labels used in the create-household form. They map onto
+// the internal roles above (with age < 13 always forced to child).
+export type CreateMemberRole = "co_admin" | "adult" | "teen" | "child";
+
+export const CREATE_ROLE_LABEL: Record<CreateMemberRole, string> = {
+  co_admin: "Co-admin",
+  adult: "Adult",
+  teen: "Teen",
+  child: "Child",
 };
 
 export type Store = {
@@ -224,6 +241,9 @@ export type ActivityEntry = {
 export type Household = {
   id: string;
   name: string;
+  // Server-generated invite credential. Separate from `name` — renaming the
+  // household never changes this code. Other devices use it to join.
+  inviteCode?: string;
   weeklyBudget: number;
   currentUserId: string; // who is "logged in" in the demo
   members: Member[];

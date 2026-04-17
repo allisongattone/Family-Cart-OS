@@ -1,16 +1,58 @@
 import { Router, type IRouter } from "express";
+import crypto from "node:crypto";
 
 import {
   createHousehold,
   createSession,
   deleteSession,
   findHouseholdByCode,
+  generateInviteCode,
 } from "../lib/store";
 import { requireAuth } from "../middlewares/auth";
 
 const router: IRouter = Router();
 
 type MemberLike = { id?: unknown; name?: unknown };
+
+const ROLE_MAP: Record<string, string> = {
+  owner: "manager",
+  co_admin: "co_manager",
+  adult: "adult_helper",
+  teen: "limited_member",
+  child: "child_requester",
+};
+
+const PALETTE = [
+  "#3f7d5b",
+  "#c97a2c",
+  "#5a6c8c",
+  "#a85a7a",
+  "#7a9c4f",
+  "#8c5a9c",
+  "#c95a5a",
+  "#5a9c8c",
+];
+
+function pickColor(seed: string): string {
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length]!;
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "??";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return (parts[0]![0]! + parts[1]![0]!).toUpperCase();
+}
+
+function newMemberId(): string {
+  return `m_${crypto.randomBytes(5).toString("hex")}`;
+}
+
+function isValidEmail(s: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+}
 
 function findMember(
   data: unknown,
@@ -32,46 +74,205 @@ function findMember(
   return null;
 }
 
+type IncomingMember = {
+  name?: unknown;
+  age?: unknown;
+  role?: unknown;
+  invitePreference?: unknown;
+  email?: unknown;
+};
+
 router.post("/household-auth/signup", async (req, res) => {
-  const { code, household, memberName } = (req.body ?? {}) as {
-    code?: string;
-    household?: unknown;
-    memberName?: string;
+  const body = (req.body ?? {}) as {
+    householdName?: unknown;
+    creatorName?: unknown;
+    inviteOthers?: unknown;
+    members?: unknown;
   };
 
-  if (!code || typeof code !== "string" || !code.trim()) {
-    res.status(400).json({ error: "code_required" });
+  const householdName =
+    typeof body.householdName === "string" ? body.householdName.trim() : "";
+  const creatorName =
+    typeof body.creatorName === "string" ? body.creatorName.trim() : "";
+
+  if (!householdName) {
+    res.status(400).json({ error: "household_name_required" });
     return;
   }
-  if (!household || typeof household !== "object") {
-    res.status(400).json({ error: "household_required" });
+  if (householdName.length > 60) {
+    res.status(400).json({ error: "household_name_too_long" });
     return;
   }
-  if (!memberName || typeof memberName !== "string") {
-    res.status(400).json({ error: "member_name_required" });
+  if (!creatorName) {
+    res.status(400).json({ error: "creator_name_required" });
+    return;
+  }
+  if (creatorName.length > 40) {
+    res.status(400).json({ error: "creator_name_too_long" });
     return;
   }
 
-  const member = findMember(household, memberName);
-  if (!member) {
-    res.status(400).json({ error: "member_not_in_household" });
+  const inviteOthers = body.inviteOthers === true;
+  const rawMembers: IncomingMember[] = Array.isArray(body.members)
+    ? (body.members as IncomingMember[])
+    : [];
+  if (rawMembers.length > 19) {
+    res.status(400).json({ error: "too_many_members" });
     return;
   }
+
+  type PlannedMember = {
+    id: string;
+    name: string;
+    role: string;
+    age: number;
+    avatarColor: string;
+    initials: string;
+    dietary: string[];
+    dislikes: string[];
+    likes: string[];
+    fallbacks: string[];
+    notify: boolean;
+    invitePending: boolean;
+    inviteEmail?: string;
+  };
+
+  const plannedMembers: PlannedMember[] = [];
+  for (let i = 0; i < rawMembers.length; i++) {
+    const m = rawMembers[i]!;
+    const name = typeof m.name === "string" ? m.name.trim() : "";
+    if (!name) {
+      res.status(400).json({ error: "member_name_required" });
+      return;
+    }
+    if (name.length > 40) {
+      res.status(400).json({ error: "member_name_too_long" });
+      return;
+    }
+    const age =
+      typeof m.age === "number" && Number.isFinite(m.age) && m.age >= 0
+        ? Math.floor(m.age)
+        : NaN;
+    if (!Number.isFinite(age) || age < 0 || age > 120) {
+      res.status(400).json({ error: "member_age_invalid" });
+      return;
+    }
+    const requestedRole =
+      typeof m.role === "string" ? m.role.toLowerCase() : "";
+    const internalRole =
+      age < 13 ? "child_requester" : (ROLE_MAP[requestedRole] ?? "");
+    if (!internalRole) {
+      res.status(400).json({ error: "member_role_invalid" });
+      return;
+    }
+
+    let inviteEmail: string | undefined;
+    let invitePending = true;
+    if (inviteOthers && m.invitePreference === "now") {
+      const email = typeof m.email === "string" ? m.email.trim() : "";
+      if (!email || !isValidEmail(email)) {
+        res.status(400).json({ error: "member_email_invalid" });
+        return;
+      }
+      inviteEmail = email;
+    }
+
+    plannedMembers.push({
+      id: newMemberId(),
+      name,
+      role: internalRole,
+      age,
+      avatarColor: pickColor(name + i),
+      initials: initialsOf(name),
+      dietary: [],
+      dislikes: [],
+      likes: [],
+      fallbacks: [],
+      notify: age >= 13,
+      invitePending,
+      inviteEmail,
+    });
+  }
+
+  // Generate a unique invite code
+  let inviteCode = "";
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = generateInviteCode();
+    const exists = await findHouseholdByCode(candidate);
+    if (!exists) {
+      inviteCode = candidate;
+      break;
+    }
+  }
+  if (!inviteCode) {
+    res.status(500).json({ error: "invite_code_generation_failed" });
+    return;
+  }
+
+  const ownerId = newMemberId();
+  const owner = {
+    id: ownerId,
+    name: creatorName,
+    role: "manager",
+    avatarColor: pickColor(creatorName),
+    initials: initialsOf(creatorName),
+    dietary: [],
+    dislikes: [],
+    likes: [],
+    fallbacks: [],
+    notify: true,
+    invitePending: false,
+  };
+
+  const now = new Date().toISOString();
+  const householdData = {
+    id: "",
+    name: householdName,
+    inviteCode,
+    weeklyBudget: 0,
+    currentUserId: ownerId,
+    members: [owner, ...plannedMembers],
+    stores: [],
+    pantry: [],
+    cart: [],
+    meals: [],
+    plan: [],
+    storeRuns: [],
+    tasks: [],
+    approvals: [],
+    activity: [
+      {
+        id: `ac_${crypto.randomBytes(4).toString("hex")}`,
+        at: now,
+        actorId: ownerId,
+        kind: "role_change",
+        summary: `${creatorName} created the household`,
+      },
+    ],
+  };
 
   try {
-    const record = await createHousehold({ code, data: household });
+    const record = await createHousehold({
+      code: inviteCode,
+      data: { ...householdData, id: "" },
+    });
+    // Patch the persisted data to embed the assigned id.
+    (record.data as { id: string }).id = record.id;
+
     const session = await createSession({
       householdId: record.id,
-      memberId: member.id,
+      memberId: ownerId,
     });
     res.status(201).json({
       token: session.token,
       householdId: record.id,
-      memberId: member.id,
+      memberId: ownerId,
+      inviteCode,
       version: record.version,
     });
   } catch (err) {
     if ((err as { code?: string }).code === "EXISTS") {
+      // Extremely unlikely after the unique-check loop.
       res.status(409).json({ error: "household_exists" });
       return;
     }
@@ -114,6 +315,7 @@ router.post("/household-auth/login", async (req, res) => {
     token: session.token,
     householdId: record.id,
     memberId: member.id,
+    inviteCode: record.code,
     version: record.version,
   });
 });
