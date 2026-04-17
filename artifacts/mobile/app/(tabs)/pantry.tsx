@@ -556,6 +556,74 @@ export default function PantryScreen() {
                 </Text>
               ) : null}
 
+              {editing.restockLog && editing.restockLog.length > 0 ? (
+                <View style={{ marginTop: 4, gap: 4 }}>
+                  <Text
+                    style={{
+                      fontFamily: "Inter_500Medium",
+                      fontSize: 11,
+                      color: c.mutedForeground,
+                      textTransform: "uppercase",
+                      letterSpacing: 0.6,
+                    }}
+                  >
+                    Recent activity
+                  </Text>
+                  <ScrollView
+                    style={{ maxHeight: 140 }}
+                    showsVerticalScrollIndicator={false}
+                  >
+                    {editing.restockLog.slice(0, 8).map((entry, i) => {
+                      const who = household.members.find(
+                        (m) => m.id === entry.by,
+                      );
+                      return (
+                        <View
+                          key={`${entry.at}_${i}`}
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                            paddingVertical: 5,
+                            borderBottomWidth:
+                              i < editing.restockLog!.length - 1
+                                ? StyleSheet.hairlineWidth
+                                : 0,
+                            borderBottomColor: c.border,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: "Inter_500Medium",
+                              fontSize: 12.5,
+                              color:
+                                entry.delta > 0 ? c.success : c.destructive,
+                            }}
+                          >
+                            {entry.delta > 0 ? "+" : ""}
+                            {entry.delta} {editing.unit}
+                          </Text>
+                          <Text
+                            style={{
+                              fontFamily: "Inter_400Regular",
+                              fontSize: 11.5,
+                              color: c.mutedForeground,
+                            }}
+                          >
+                            {who?.name ?? "—"} •{" "}
+                            {new Date(entry.at).toLocaleString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "numeric",
+                              minute: "2-digit",
+                            })}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              ) : null}
+
               <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
                 <PillButton
                   label="Remove"

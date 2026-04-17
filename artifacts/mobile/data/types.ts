@@ -77,6 +77,12 @@ export const PANTRY_LABEL: Record<PantryLocation, string> = {
   household: "Household",
 };
 
+export type RestockEntry = {
+  at: string;
+  delta: number;
+  by?: string; // memberId
+};
+
 export type PantryItem = {
   id: string;
   name: string;
@@ -94,6 +100,7 @@ export type PantryItem = {
   preferredStoreId?: string;
   estimatedPrice: number;
   notes?: string;
+  restockLog?: RestockEntry[];
 };
 
 export type Priority = "must" | "nice" | "later";

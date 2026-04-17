@@ -44,6 +44,17 @@ const ROLE_TONE: Record<Role, "success" | "info" | "muted"> = {
 };
 
 type Tab = "members" | "requests" | "activity";
+type ActivityFilter = "all" | "request" | "approval" | "denial" | "cart" | "pantry" | "plan";
+
+const FILTERS: { id: ActivityFilter; label: string; kinds: string[] }[] = [
+  { id: "all", label: "All", kinds: [] },
+  { id: "request", label: "Requests", kinds: ["request"] },
+  { id: "approval", label: "Approvals", kinds: ["approval"] },
+  { id: "denial", label: "Denials", kinds: ["denial"] },
+  { id: "cart", label: "Cart", kinds: ["cart_add", "cart_purchase"] },
+  { id: "pantry", label: "Pantry", kinds: ["pantry_restock"] },
+  { id: "plan", label: "Plan", kinds: ["plan_regenerate"] },
+];
 
 export default function FamilyScreen() {
   const c = useColors();
@@ -62,6 +73,9 @@ export default function FamilyScreen() {
   const [tab, setTab] = useState<Tab>("members");
   const [editing, setEditing] = useState<Member | null>(null);
   const [showRequest, setShowRequest] = useState(false);
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
+  const [revising, setRevising] = useState<string | null>(null);
+  const [reviseNote, setReviseNote] = useState("");
   const [requestTitle, setRequestTitle] = useState("");
   const [requestDetail, setRequestDetail] = useState("");
   const [requestPrice, setRequestPrice] = useState("");
@@ -500,8 +514,19 @@ export default function FamilyScreen() {
                             gap: 8,
                             marginTop: 12,
                             justifyContent: "flex-end",
+                            flexWrap: "wrap",
                           }}
                         >
+                          <PillButton
+                            label="Revise"
+                            variant="ghost"
+                            small
+                            icon="edit-3"
+                            onPress={() => {
+                              setRevising(a.id);
+                              setReviseNote("");
+                            }}
+                          />
                           <PillButton
                             label="Deny"
                             variant="ghost"
@@ -604,76 +629,131 @@ export default function FamilyScreen() {
         {tab === "activity" ? (
           <View style={{ paddingHorizontal: 20, marginTop: 18 }}>
             <SectionHeader title="Activity log" />
-            {household.activity.length === 0 ? (
-              <Card>
-                <EmptyState
-                  icon="activity"
-                  title="No activity yet"
-                  body="Approvals, requests, and updates will appear here."
-                />
-              </Card>
-            ) : (
-              <Card>
-                {household.activity.slice(0, 30).map((a, i) => {
-                  const actor = memberById[a.actorId];
-                  return (
-                    <View key={a.id}>
-                      {i > 0 ? (
-                        <View
-                          style={{
-                            height: StyleSheet.hairlineWidth,
-                            backgroundColor: c.border,
-                          }}
-                        />
-                      ) : null}
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 10,
-                          paddingVertical: 10,
-                        }}
-                      >
-                        {actor ? (
-                          <Avatar
-                            initials={actor.initials}
-                            color={actor.avatarColor}
-                            size={28}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingBottom: 10 }}
+            >
+              {FILTERS.map((f) => {
+                const active = activityFilter === f.id;
+                return (
+                  <Pressable
+                    key={f.id}
+                    onPress={() => setActivityFilter(f.id)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: active ? c.foreground : c.muted,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: "Inter_600SemiBold",
+                        fontSize: 12,
+                        color: active ? c.background : c.foreground,
+                      }}
+                    >
+                      {f.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            {(() => {
+              const allowed = FILTERS.find((f) => f.id === activityFilter)!.kinds;
+              const filtered =
+                allowed.length === 0
+                  ? household.activity
+                  : household.activity.filter((a) => allowed.includes(a.kind));
+              if (filtered.length === 0) {
+                return (
+                  <Card>
+                    <EmptyState
+                      icon="activity"
+                      title="Nothing here"
+                      body={
+                        activityFilter === "all"
+                          ? "Approvals, requests, and updates will appear here."
+                          : "No matching activity. Try another filter."
+                      }
+                    />
+                  </Card>
+                );
+              }
+              return null;
+            })()}
+            {household.activity.length === 0 ? null : null}
+            {(() => {
+              const allowed = FILTERS.find((f) => f.id === activityFilter)!.kinds;
+              const filtered =
+                allowed.length === 0
+                  ? household.activity
+                  : household.activity.filter((a) => allowed.includes(a.kind));
+              if (filtered.length === 0) return null;
+              return (
+                <Card>
+                  {filtered.slice(0, 30).map((a, i) => {
+                    const actor = memberById[a.actorId];
+                    return (
+                      <View key={a.id}>
+                        {i > 0 ? (
+                          <View
+                            style={{
+                              height: StyleSheet.hairlineWidth,
+                              backgroundColor: c.border,
+                            }}
                           />
                         ) : null}
-                        <View style={{ flex: 1 }}>
-                          <Text
-                            style={{
-                              fontFamily: "Inter_500Medium",
-                              fontSize: 13,
-                              color: c.foreground,
-                            }}
-                          >
-                            {a.summary}
-                          </Text>
-                          <Text
-                            style={{
-                              fontFamily: "Inter_400Regular",
-                              fontSize: 11,
-                              color: c.mutedForeground,
-                              marginTop: 2,
-                            }}
-                          >
-                            {actor?.name ?? "—"} •{" "}
-                            {new Date(a.at).toLocaleString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                              hour: "numeric",
-                              minute: "2-digit",
-                            })}
-                          </Text>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 10,
+                            paddingVertical: 10,
+                          }}
+                        >
+                          {actor ? (
+                            <Avatar
+                              initials={actor.initials}
+                              color={actor.avatarColor}
+                              size={28}
+                            />
+                          ) : null}
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={{
+                                fontFamily: "Inter_500Medium",
+                                fontSize: 13,
+                                color: c.foreground,
+                              }}
+                            >
+                              {a.summary}
+                            </Text>
+                            <Text
+                              style={{
+                                fontFamily: "Inter_400Regular",
+                                fontSize: 11,
+                                color: c.mutedForeground,
+                                marginTop: 2,
+                              }}
+                            >
+                              {actor?.name ?? "—"} •{" "}
+                              {new Date(a.at).toLocaleString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit",
+                              })}
+                            </Text>
+                          </View>
                         </View>
                       </View>
-                    </View>
-                  );
-                })}
-              </Card>
-            )}
+                    );
+                  })}
+                </Card>
+              );
+            })()}
           </View>
         ) : null}
       </ScrollView>
@@ -1013,6 +1093,98 @@ export default function FamilyScreen() {
                 onPress={submitNewRequest}
                 disabled={!requestTitle.trim()}
                 style={{ flex: 1, justifyContent: "center" }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Revise approval modal */}
+      <Modal
+        visible={!!revising}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setRevising(null)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "center",
+            paddingHorizontal: 24,
+          }}
+          onPress={() => setRevising(null)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: c.background,
+              borderRadius: 20,
+              padding: 20,
+              gap: 12,
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: 18,
+                color: c.foreground,
+              }}
+            >
+              Send back with a note
+            </Text>
+            <Text
+              style={{
+                fontFamily: "Inter_400Regular",
+                fontSize: 13,
+                color: c.mutedForeground,
+              }}
+            >
+              Tell the requester what to change. The request will be denied so
+              they can resubmit a revised version.
+            </Text>
+            <TextInput
+              value={reviseNote}
+              onChangeText={setReviseNote}
+              placeholder="e.g. pick a smaller size, or try Aldi instead"
+              placeholderTextColor={c.mutedForeground}
+              multiline
+              style={{
+                fontFamily: "Inter_400Regular",
+                fontSize: 14,
+                color: c.foreground,
+                backgroundColor: c.muted,
+                borderRadius: 12,
+                padding: 12,
+                minHeight: 90,
+                textAlignVertical: "top",
+              }}
+            />
+            <View
+              style={{
+                flexDirection: "row",
+                gap: 8,
+                justifyContent: "flex-end",
+              }}
+            >
+              <PillButton
+                label="Cancel"
+                variant="ghost"
+                small
+                onPress={() => setRevising(null)}
+              />
+              <PillButton
+                label="Send back"
+                small
+                icon="corner-up-left"
+                disabled={!reviseNote.trim()}
+                onPress={() => {
+                  if (revising && reviseNote.trim()) {
+                    decideApproval(revising, "denied", reviseNote.trim());
+                    setRevising(null);
+                    setReviseNote("");
+                  }
+                }}
               />
             </View>
           </Pressable>

@@ -6,7 +6,7 @@ import type {
   PlannedMeal,
 } from "./types";
 
-const SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner"];
+const SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
 
 // Score how well a meal fits a member.
 const scoreForMember = (meal: Meal, member: Member): number => {

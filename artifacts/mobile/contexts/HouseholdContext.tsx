@@ -23,7 +23,7 @@ import type {
   Task,
 } from "@/data/types";
 
-const STORAGE_KEY = "fco.household.v2";
+const STORAGE_KEY = "fco.household.v3";
 
 const newId = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -235,19 +235,26 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   const adjustStock = useCallback(
     (id: string, delta: number) =>
       guard("edit_pantry", () =>
-        update((h) => ({
-          ...h,
-          pantry: h.pantry.map((p) =>
-            p.id === id
-              ? {
-                  ...p,
-                  stock: Math.max(0, p.stock + delta),
-                  lastRestockedAt:
-                    delta > 0 ? new Date().toISOString() : p.lastRestockedAt,
-                }
-              : p,
-          ),
-        })),
+        update((h) => {
+          const at = new Date().toISOString();
+          return {
+            ...h,
+            pantry: h.pantry.map((p) =>
+              p.id === id
+                ? {
+                    ...p,
+                    stock: Math.max(0, p.stock + delta),
+                    lastRestockedAt:
+                      delta > 0 ? at : p.lastRestockedAt,
+                    restockLog: [
+                      { at, delta, by: h.currentUserId },
+                      ...(p.restockLog ?? []),
+                    ].slice(0, 25),
+                  }
+                : p,
+            ),
+          };
+        }),
       ),
     [update, guard],
   );

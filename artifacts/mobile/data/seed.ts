@@ -577,6 +577,9 @@ export const seedHousehold = (): Household => ({
     { id: "pl_6", day: 1, slot: "dinner", mealId: "ml_salmon_lettuce", pinned: true },
     { id: "pl_7", day: 2, slot: "breakfast", mealId: "ml_eggs_bacon", pinned: false },
     { id: "pl_8", day: 2, slot: "dinner", mealId: "ml_chicken_nuggets", pinned: false },
+    { id: "pl_9", day: 0, slot: "snack", mealId: "ml_strawberries_snack", pinned: false },
+    { id: "pl_10", day: 1, slot: "snack", mealId: "ml_yogurt_snack", pinned: false },
+    { id: "pl_11", day: 2, slot: "snack", mealId: "ml_honey_bun", pinned: false },
   ],
   cart: [
     {

@@ -39,7 +39,10 @@ export default function HomeScreen() {
     decideApproval,
     toggleTask,
     syncCartFromPantryAndPlan,
+    canDo,
   } = useHousehold();
+  const canApprove = canDo("approve_requests");
+  const canEditCart = canDo("edit_cart");
 
   const projectedSpend = useMemo(
     () =>
@@ -216,7 +219,8 @@ export default function HomeScreen() {
           </Card>
         </View>
 
-        {/* Approvals */}
+        {/* Approvals — only managers/co-managers can decide */}
+        {canApprove ? (
         <View style={{ paddingHorizontal: 20, marginTop: 24 }}>
           <SectionHeader
             title="Urgent approvals"
@@ -322,6 +326,21 @@ export default function HomeScreen() {
             </View>
           )}
         </View>
+        ) : pendingApprovals.length > 0 ? (
+          <View style={{ paddingHorizontal: 20, marginTop: 24 }}>
+            <SectionHeader
+              title="Pending requests"
+              subtitle={`${pendingApprovals.length} awaiting a manager`}
+            />
+            <Card>
+              <EmptyState
+                icon="clock"
+                title="A manager will review"
+                body="You can submit your own from the Family tab."
+              />
+            </Card>
+          </View>
+        ) : null}
 
         {/* This week meals */}
         <View style={{ paddingHorizontal: 20, marginTop: 24 }}>
@@ -401,7 +420,7 @@ export default function HomeScreen() {
               lowStock.length === 0 ? "Everything stocked" : `${lowStock.length} items low`
             }
             trailing={
-              lowStock.length > 0 ? (
+              lowStock.length > 0 && canEditCart ? (
                 <PillButton
                   label="Sync to cart"
                   small
