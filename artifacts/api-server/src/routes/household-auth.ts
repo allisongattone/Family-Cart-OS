@@ -264,10 +264,9 @@ router.post("/household-auth/signup", async (req, res) => {
   try {
     const record = await createHousehold({
       code: inviteCode,
-      data: { ...householdData, id: "" },
+      data: householdData,
+      buildData: (id) => ({ ...householdData, id }),
     });
-    // Patch the persisted data to embed the assigned id.
-    (record.data as { id: string }).id = record.id;
 
     const session = await createSession({
       householdId: record.id,

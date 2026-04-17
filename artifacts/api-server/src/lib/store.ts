@@ -1,8 +1,11 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
+import { eq } from "drizzle-orm";
 
-import { logger } from "./logger";
+import {
+  db,
+  householdSessionsTable,
+  householdsTable,
+} from "@workspace/db";
 
 export type HouseholdRecord = {
   id: string;
@@ -19,65 +22,6 @@ export type Session = {
   createdAt: string;
 };
 
-type StoreShape = {
-  households: Record<string, HouseholdRecord>;
-  sessions: Record<string, Session>;
-};
-
-const DATA_DIR = path.resolve(process.cwd(), ".data");
-const DATA_FILE = path.join(DATA_DIR, "households.json");
-
-const state: StoreShape = {
-  households: {},
-  sessions: {},
-};
-
-let loaded = false;
-let saveTimer: NodeJS.Timeout | null = null;
-
-async function load(): Promise<void> {
-  if (loaded) return;
-  loaded = true;
-  try {
-    const raw = await fs.readFile(DATA_FILE, "utf8");
-    const parsed = JSON.parse(raw) as StoreShape;
-    if (parsed && typeof parsed === "object") {
-      state.households = parsed.households ?? {};
-      state.sessions = parsed.sessions ?? {};
-      logger.info(
-        {
-          households: Object.keys(state.households).length,
-          sessions: Object.keys(state.sessions).length,
-        },
-        "Loaded household store from disk",
-      );
-    }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      logger.warn({ err }, "Failed to load household store; starting fresh");
-    }
-  }
-}
-
-function scheduleSave(): void {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    void persist();
-  }, 250);
-}
-
-async function persist(): Promise<void> {
-  try {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const tmp = `${DATA_FILE}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(state), "utf8");
-    await fs.rename(tmp, DATA_FILE);
-  } catch (err) {
-    logger.error({ err }, "Failed to persist household store");
-  }
-}
-
 function normalizeCode(code: string): string {
   return code.trim().toLowerCase();
 }
@@ -91,94 +35,129 @@ export function generateInviteCode(): string {
   for (let i = 0; i < bytes.length; i++) {
     out += INVITE_ALPHABET[bytes[i]! % INVITE_ALPHABET.length];
   }
-  // Format as two groups of 4 for readability (e.g. abcd-2xyz).
   return `${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+
+function rowToRecord(row: typeof householdsTable.$inferSelect): HouseholdRecord {
+  return {
+    id: row.id,
+    code: row.code,
+    data: row.data,
+    version: row.version,
+    updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 export async function findHouseholdByCode(
   code: string,
 ): Promise<HouseholdRecord | null> {
-  await load();
   const norm = normalizeCode(code);
-  for (const h of Object.values(state.households)) {
-    if (h.code === norm) return h;
-  }
-  return null;
+  if (!norm) return null;
+  const [row] = await db
+    .select()
+    .from(householdsTable)
+    .where(eq(householdsTable.code, norm));
+  return row ? rowToRecord(row) : null;
 }
 
 export async function getHousehold(
   id: string,
 ): Promise<HouseholdRecord | null> {
-  await load();
-  return state.households[id] ?? null;
+  const [row] = await db
+    .select()
+    .from(householdsTable)
+    .where(eq(householdsTable.id, id));
+  return row ? rowToRecord(row) : null;
 }
 
 export async function createHousehold(input: {
   code: string;
   data: unknown;
+  buildData?: (id: string) => unknown;
 }): Promise<HouseholdRecord> {
-  await load();
   const norm = normalizeCode(input.code);
   if (!norm) throw new Error("household code is required");
 
-  const existing = await findHouseholdByCode(norm);
-  if (existing) {
-    throw Object.assign(new Error("household_exists"), { code: "EXISTS" });
-  }
-
   const id = `hh_${crypto.randomBytes(6).toString("hex")}`;
-  const record: HouseholdRecord = {
-    id,
-    code: norm,
-    data: input.data,
-    version: 1,
-    updatedAt: new Date().toISOString(),
-  };
-  state.households[id] = record;
-  scheduleSave();
-  return record;
+  const data = input.buildData ? input.buildData(id) : input.data;
+  try {
+    const [row] = await db
+      .insert(householdsTable)
+      .values({
+        id,
+        code: norm,
+        data: data as Record<string, unknown>,
+        version: 1,
+      })
+      .returning();
+    return rowToRecord(row!);
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code === "23505") {
+      throw Object.assign(new Error("household_exists"), { code: "EXISTS" });
+    }
+    throw err;
+  }
 }
 
 export async function updateHousehold(
   id: string,
   data: unknown,
 ): Promise<HouseholdRecord | null> {
-  await load();
-  const existing = state.households[id];
+  const [existing] = await db
+    .select()
+    .from(householdsTable)
+    .where(eq(householdsTable.id, id));
   if (!existing) return null;
-  existing.data = data;
-  existing.version += 1;
-  existing.updatedAt = new Date().toISOString();
-  scheduleSave();
-  return existing;
+  const [row] = await db
+    .update(householdsTable)
+    .set({
+      data: data as Record<string, unknown>,
+      version: existing.version + 1,
+      updatedAt: new Date(),
+    })
+    .where(eq(householdsTable.id, id))
+    .returning();
+  return row ? rowToRecord(row) : null;
 }
 
 export async function createSession(input: {
   householdId: string;
   memberId: string;
 }): Promise<Session> {
-  await load();
   const token = crypto.randomBytes(24).toString("hex");
-  const session: Session = {
-    token,
-    householdId: input.householdId,
-    memberId: input.memberId,
-    createdAt: new Date().toISOString(),
+  const [row] = await db
+    .insert(householdSessionsTable)
+    .values({
+      token,
+      householdId: input.householdId,
+      memberId: input.memberId,
+    })
+    .returning();
+  return {
+    token: row!.token,
+    householdId: row!.householdId,
+    memberId: row!.memberId,
+    createdAt: row!.createdAt.toISOString(),
   };
-  state.sessions[token] = session;
-  scheduleSave();
-  return session;
 }
 
 export async function getSession(token: string): Promise<Session | null> {
-  await load();
-  return state.sessions[token] ?? null;
+  const [row] = await db
+    .select()
+    .from(householdSessionsTable)
+    .where(eq(householdSessionsTable.token, token));
+  if (!row) return null;
+  return {
+    token: row.token,
+    householdId: row.householdId,
+    memberId: row.memberId,
+    createdAt: row.createdAt.toISOString(),
+  };
 }
 
 export async function deleteSession(token: string): Promise<void> {
-  await load();
-  if (state.sessions[token]) {
-    delete state.sessions[token];
-    scheduleSave();
-  }
+  await db
+    .delete(householdSessionsTable)
+    .where(eq(householdSessionsTable.token, token));
 }
