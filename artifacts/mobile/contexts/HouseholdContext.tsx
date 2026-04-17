@@ -272,7 +272,8 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       guard("edit_pantry", () =>
         update((h) => {
           const at = new Date().toISOString();
-          return {
+          const target = h.pantry.find((p) => p.id === id);
+          const next: Household = {
             ...h,
             pantry: h.pantry.map((p) =>
               p.id === id
@@ -289,9 +290,15 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
                 : p,
             ),
           };
+          if (!target) return next;
+          return logActivity(
+            next,
+            "pantry_restock",
+            `${delta > 0 ? "Added" : "Used"} ${Math.abs(delta)} ${target.unit} of ${target.name}`,
+          );
         }),
       ),
-    [update, guard],
+    [update, guard, logActivity],
   );
 
   const setStock = useCallback(
@@ -385,12 +392,29 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateCartItem = useCallback(
     (id: string, patch: Partial<CartItem>) =>
       guard("edit_cart", () =>
-        update((h) => ({
-          ...h,
-          cart: h.cart.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-        })),
+        update((h) => {
+          const prev = h.cart.find((c) => c.id === id);
+          const next: Household = {
+            ...h,
+            cart: h.cart.map((c) =>
+              c.id === id ? { ...c, ...patch } : c,
+            ),
+          };
+          if (
+            prev &&
+            patch.status === "purchased" &&
+            prev.status !== "purchased"
+          ) {
+            return logActivity(
+              next,
+              "cart_purchase",
+              `Marked ${prev.name} as purchased`,
+            );
+          }
+          return next;
+        }),
       ),
-    [update, guard],
+    [update, guard, logActivity],
   );
 
   const removeCartItem = useCallback(

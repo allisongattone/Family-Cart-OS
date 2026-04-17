@@ -358,6 +358,7 @@ export default function CartScreen() {
                           <Pressable
                             onPress={() => cyclePriority(item)}
                             hitSlop={8}
+                            disabled={!canEditCart}
                           >
                             <View
                               style={[
@@ -437,7 +438,10 @@ export default function CartScreen() {
                             </View>
                           </View>
                           <View style={{ alignItems: "flex-end", gap: 6 }}>
-                            <Pressable onPress={() => cycleStatus(item)}>
+                            <Pressable
+                              onPress={() => cycleStatus(item)}
+                              disabled={!canEditCart}
+                            >
                               <Badge
                                 label={STATUS_LABEL[item.status]}
                                 tone={
@@ -512,6 +516,7 @@ export default function CartScreen() {
                     <Pressable
                       onPress={() => removeCartItem(item.id)}
                       hitSlop={8}
+                      disabled={!canEditCart}
                     >
                       <Feather name="x" size={14} color={c.mutedForeground} />
                     </Pressable>
