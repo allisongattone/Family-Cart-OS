@@ -413,6 +413,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
 
       // Recurring staples below threshold and auto-add → add to cart
       for (const p of h.pantry) {
+        if (p.archived) continue;
         if (
           p.recurringStaple &&
           p.autoAddToCart &&
@@ -447,7 +448,9 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
         if (!meal) continue;
         for (const ing of meal.ingredients) {
           const item = h.pantry.find(
-            (pi) => pi.name.toLowerCase() === ing.toLowerCase(),
+            (pi) =>
+              !pi.archived &&
+              pi.name.toLowerCase() === ing.toLowerCase(),
           );
 
           if (item && item.stock > item.lowThreshold) continue;

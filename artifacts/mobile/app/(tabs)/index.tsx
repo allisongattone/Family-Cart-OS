@@ -1,12 +1,14 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -39,10 +41,14 @@ export default function HomeScreen() {
     decideApproval,
     toggleTask,
     syncCartFromPantryAndPlan,
+    setBudget,
     canDo,
   } = useHousehold();
   const canApprove = canDo("approve_requests");
   const canEditCart = canDo("edit_cart");
+  const canEditBudget = canDo("edit_budget");
+  const [editingBudget, setEditingBudget] = useState(false);
+  const [budgetDraft, setBudgetDraft] = useState("");
 
   const projectedSpend = useMemo(
     () =>
@@ -116,6 +122,14 @@ export default function HomeScreen() {
 
         {/* Budget */}
         <View style={{ paddingHorizontal: 16 }}>
+          <Pressable
+            onPress={() => {
+              if (!canEditBudget) return;
+              setBudgetDraft(String(household.weeklyBudget));
+              setEditingBudget(true);
+            }}
+            disabled={!canEditBudget}
+          >
           <Card elevated>
             <View
               style={{
@@ -216,7 +230,20 @@ export default function HomeScreen() {
                 tone={lowStock.length > 0 ? "warn" : "default"}
               />
             </View>
+            {canEditBudget ? (
+              <Text
+                style={{
+                  marginTop: 10,
+                  fontFamily: "Inter_400Regular",
+                  fontSize: 11,
+                  color: c.mutedForeground,
+                }}
+              >
+                Tap to adjust the weekly budget.
+              </Text>
+            ) : null}
           </Card>
+          </Pressable>
         </View>
 
         {/* Approvals — only managers/co-managers can decide */}
@@ -654,6 +681,87 @@ export default function HomeScreen() {
           </Card>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={editingBudget}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setEditingBudget(false)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "center",
+            paddingHorizontal: 24,
+          }}
+          onPress={() => setEditingBudget(false)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: c.background,
+              borderRadius: 20,
+              padding: 20,
+              gap: 12,
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: 18,
+                color: c.foreground,
+              }}
+            >
+              Weekly budget
+            </Text>
+            <Text
+              style={{
+                fontFamily: "Inter_400Regular",
+                fontSize: 13,
+                color: c.mutedForeground,
+              }}
+            >
+              Sets the spending target the planner and cart use for projections
+              and budget warnings.
+            </Text>
+            <TextInput
+              value={budgetDraft}
+              onChangeText={setBudgetDraft}
+              keyboardType="numeric"
+              placeholder="200"
+              placeholderTextColor={c.mutedForeground}
+              style={{
+                backgroundColor: c.muted,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                fontFamily: "Inter_500Medium",
+                fontSize: 16,
+                color: c.foreground,
+              }}
+            />
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+              <PillButton
+                label="Cancel"
+                variant="ghost"
+                onPress={() => setEditingBudget(false)}
+                style={{ flex: 1, justifyContent: "center" }}
+              />
+              <PillButton
+                label="Save"
+                icon="check"
+                onPress={() => {
+                  const n = parseFloat(budgetDraft);
+                  if (Number.isFinite(n) && n > 0) setBudget(n);
+                  setEditingBudget(false);
+                }}
+                style={{ flex: 1, justifyContent: "center" }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
