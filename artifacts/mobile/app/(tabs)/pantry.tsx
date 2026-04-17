@@ -55,6 +55,8 @@ export default function PantryScreen() {
     toggleAutoAdd,
     upsertPantryItem,
     removePantryItem,
+    archivePantryItem,
+    unarchivePantryItem,
     canDo,
   } = useHousehold();
   const canEditPantry = canDo("edit_pantry");
@@ -71,7 +73,7 @@ export default function PantryScreen() {
   const itemsForTab = useMemo(
     () =>
       household.pantry
-        .filter((p) => p.location === tab)
+        .filter((p) => p.location === tab && !p.archived)
         .sort((a, b) => {
           const aLow = a.stock <= a.lowThreshold ? 0 : 1;
           const bLow = b.stock <= b.lowThreshold ? 0 : 1;
@@ -626,10 +628,33 @@ export default function PantryScreen() {
                 </View>
               ) : null}
 
+              {editing.freshnessDays ? (
+                <Text
+                  style={{
+                    fontFamily: "Inter_400Regular",
+                    fontSize: 12,
+                    color: c.mutedForeground,
+                  }}
+                >
+                  Stays fresh ~{editing.freshnessDays} days after restock.
+                </Text>
+              ) : null}
+
               <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
                 <PillButton
-                  label="Remove"
+                  label={editing.archived ? "Unarchive" : "Archive"}
                   variant="ghost"
+                  icon={editing.archived ? "rotate-ccw" : "archive"}
+                  onPress={() => {
+                    if (editing.archived) unarchivePantryItem(editing.id);
+                    else archivePantryItem(editing.id);
+                    setEditing(null);
+                  }}
+                  style={{ flex: 1, justifyContent: "center" }}
+                />
+                <PillButton
+                  label="Delete"
+                  variant="danger"
                   icon="trash-2"
                   onPress={() => {
                     removePantryItem(editing.id);

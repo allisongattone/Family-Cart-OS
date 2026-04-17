@@ -33,7 +33,7 @@ import { router } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner"];
+const SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
 
 type Effort = "low" | "medium" | "high";
 

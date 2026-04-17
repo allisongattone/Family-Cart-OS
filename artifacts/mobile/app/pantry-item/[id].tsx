@@ -89,6 +89,27 @@ export default function PantryItemDetailScreen() {
               <Badge label="Auto-cart" tone="muted" />
             ) : null}
           </View>
+          {item.freshnessDays ? (
+            <Text
+              style={{
+                marginTop: 8,
+                fontFamily: "Inter_400Regular",
+                fontSize: 13,
+                color: c.mutedForeground,
+              }}
+            >
+              Fresh for ~{item.freshnessDays} days after restock
+              {item.lastRestockedAt
+                ? ` (last restocked ${new Date(item.lastRestockedAt).toLocaleDateString()})`
+                : ""}
+              .
+            </Text>
+          ) : null}
+          {item.archived ? (
+            <View style={{ marginTop: 8, flexDirection: "row" }}>
+              <Badge label="Archived" tone="muted" />
+            </View>
+          ) : null}
           {item.notes ? (
             <Text
               style={{

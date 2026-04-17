@@ -43,6 +43,8 @@ type Ctx = {
   // pantry
   upsertPantryItem: (item: PantryItem) => void;
   removePantryItem: (id: string) => void;
+  archivePantryItem: (id: string) => void;
+  unarchivePantryItem: (id: string) => void;
   adjustStock: (id: string, delta: number) => void;
   setStock: (id: string, stock: number) => void;
   toggleStaple: (id: string) => void;
@@ -233,6 +235,34 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     (id: string) =>
       guard("edit_pantry", () =>
         update((h) => ({ ...h, pantry: h.pantry.filter((p) => p.id !== id) })),
+      ),
+    [update, guard],
+  );
+
+  const archivePantryItem = useCallback(
+    (id: string) =>
+      guard("edit_pantry", () =>
+        update((h) => ({
+          ...h,
+          pantry: h.pantry.map((p) =>
+            p.id === id
+              ? { ...p, archived: true, autoAddToCart: false }
+              : p,
+          ),
+        })),
+      ),
+    [update, guard],
+  );
+
+  const unarchivePantryItem = useCallback(
+    (id: string) =>
+      guard("edit_pantry", () =>
+        update((h) => ({
+          ...h,
+          pantry: h.pantry.map((p) =>
+            p.id === id ? { ...p, archived: false } : p,
+          ),
+        })),
       ),
     [update, guard],
   );
@@ -785,6 +815,8 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     setBudget,
     upsertPantryItem,
     removePantryItem,
+    archivePantryItem,
+    unarchivePantryItem,
     adjustStock,
     setStock,
     toggleStaple,

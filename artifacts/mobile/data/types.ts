@@ -103,6 +103,9 @@ export type PantryItem = {
   estimatedPrice: number;
   notes?: string;
   restockLog?: RestockEntry[];
+  // Archived items are kept on file (with their history) but hidden from
+  // the active inventory and excluded from auto-cart logic.
+  archived?: boolean;
 };
 
 export type Priority = "must" | "nice" | "later";
