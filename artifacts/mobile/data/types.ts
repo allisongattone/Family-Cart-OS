@@ -31,9 +31,13 @@ export type Member = {
   // Planned member who hasn't joined yet (record exists but no session has
   // been created for them). When `true` the member shows as pending in the UI.
   invitePending?: boolean;
-  // Email captured during create-household for "invite now" members. Used by
-  // a future email-delivery integration; today it just records intent.
+  // Email captured during create-household for "invite now" members.
   inviteEmail?: string;
+  // Set when an invite email has been queued/delivered for this member.
+  inviteSentAt?: string;
+  // Last error code from the email provider, if delivery failed. Cleared on
+  // a successful resend.
+  inviteLastError?: string;
 };
 
 // User-facing role labels used in the create-household form. They map onto

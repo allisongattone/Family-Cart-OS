@@ -7,7 +7,13 @@ import {
   deleteSession,
   findHouseholdByCode,
   generateInviteCode,
+  updateHousehold,
 } from "../lib/store";
+import {
+  EmailNotConfiguredError,
+  sendInviteEmail,
+} from "../lib/email";
+import { logger } from "../lib/logger";
 import { requireAuth } from "../middlewares/auth";
 
 const router: IRouter = Router();
@@ -135,6 +141,8 @@ router.post("/household-auth/signup", async (req, res) => {
     notify: boolean;
     invitePending: boolean;
     inviteEmail?: string;
+    inviteSentAt?: string;
+    inviteLastError?: string;
   };
 
   const plannedMembers: PlannedMember[] = [];
@@ -268,6 +276,69 @@ router.post("/household-auth/signup", async (req, res) => {
       buildData: (id) => ({ ...householdData, id }),
     });
 
+    // Deliver "invite now" emails. We do this inline so the timestamps land
+    // in the initial household record the client receives.
+    const toInvite = plannedMembers.filter(
+      (m) => typeof m.inviteEmail === "string" && m.inviteEmail.length > 0,
+    );
+    let inviteResults: {
+      sent: number;
+      failed: number;
+      configured: boolean;
+    } = { sent: 0, failed: 0, configured: true };
+
+    if (toInvite.length > 0) {
+      let configured = true;
+      const updates = await Promise.all(
+        toInvite.map(async (m) => {
+          try {
+            await sendInviteEmail({
+              to: m.inviteEmail!,
+              toName: m.name,
+              householdName,
+              inviterName: creatorName,
+              inviteCode,
+            });
+            return { id: m.id, sentAt: new Date().toISOString() };
+          } catch (err) {
+            if (err instanceof EmailNotConfiguredError) {
+              configured = false;
+              return { id: m.id, error: "email_not_configured" };
+            }
+            logger.error(
+              { err, memberId: m.id },
+              "invite_email_send_failed",
+            );
+            return { id: m.id, error: "send_failed" };
+          }
+        }),
+      );
+      const updateById = new Map(updates.map((u) => [u.id, u]));
+      const finalData = {
+        ...householdData,
+        id: record.id,
+        members: (
+          record.data as {
+            members: { id: string; [k: string]: unknown }[];
+          }
+        ).members.map((m) => {
+          const u = updateById.get(m.id);
+          if (!u) return m;
+          if (u.sentAt) {
+            return { ...m, inviteSentAt: u.sentAt, inviteLastError: undefined };
+          }
+          return { ...m, inviteLastError: u.error };
+        }),
+      };
+      const updated = await updateHousehold(record.id, finalData);
+      if (updated) record.version = updated.version;
+      inviteResults = {
+        sent: updates.filter((u) => u.sentAt).length,
+        failed: updates.filter((u) => !u.sentAt).length,
+        configured,
+      };
+    }
+
     const session = await createSession({
       householdId: record.id,
       memberId: ownerId,
@@ -278,6 +349,7 @@ router.post("/household-auth/signup", async (req, res) => {
       memberId: ownerId,
       inviteCode,
       version: record.version,
+      invites: inviteResults,
     });
   } catch (err) {
     if ((err as { code?: string }).code === "EXISTS") {

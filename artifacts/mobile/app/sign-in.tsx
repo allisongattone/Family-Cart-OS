@@ -671,6 +671,48 @@ const CreatedScreen: React.FC<{
           household later won't change this code.
         </Text>
 
+        {result.invites && (result.invites.sent > 0 || result.invites.failed > 0) ? (
+          <View
+            style={{
+              backgroundColor:
+                result.invites.failed === 0 ? "#e6f0ea" : "#fff4e0",
+              borderRadius: 12,
+              padding: 12,
+              gap: 4,
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: "Inter_600SemiBold",
+                fontSize: 13,
+                color: c.foreground,
+              }}
+            >
+              {result.invites.sent > 0
+                ? `We emailed ${result.invites.sent} invite${
+                    result.invites.sent === 1 ? "" : "s"
+                  }.`
+                : "Couldn't send invite emails yet."}
+            </Text>
+            {result.invites.failed > 0 ? (
+              <Text
+                style={{
+                  fontFamily: "Inter_400Regular",
+                  fontSize: 12,
+                  color: c.mutedForeground,
+                  lineHeight: 17,
+                }}
+              >
+                {result.invites.configured
+                  ? `${result.invites.failed} invite${
+                      result.invites.failed === 1 ? "" : "s"
+                    } didn't go through. You can resend from Family → member.`
+                  : "Email delivery isn't configured on the server yet. Share the code below for now — owners can resend invites from the Family tab once email is set up."}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
         <View
           style={{
             backgroundColor: c.muted,

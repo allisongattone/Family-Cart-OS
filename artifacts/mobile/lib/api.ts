@@ -82,11 +82,23 @@ export async function apiFetch<T>(
 
 // ----- Endpoint helpers -----
 
+export type InviteSummary = {
+  sent: number;
+  failed: number;
+  configured: boolean;
+};
+
 export type AuthResponse = {
   token: string;
   householdId: string;
   memberId: string;
   inviteCode: string;
+  version: number;
+  invites?: InviteSummary;
+};
+
+export type ResendInviteResponse = {
+  sentAt: string;
   version: number;
 };
 
@@ -141,6 +153,15 @@ export const api = {
       token,
       body: { data },
     }),
+  resendInvite: (
+    householdId: string,
+    memberId: string,
+    token: string,
+  ) =>
+    apiFetch<ResendInviteResponse>(
+      `/households/${householdId}/invites/${memberId}/resend`,
+      { method: "POST", token },
+    ),
 };
 
 export const apiBaseUrl = BASE_URL;

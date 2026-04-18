@@ -28,6 +28,7 @@ import { GRANTABLE, memberCan } from "@/data/permissions";
 import { router } from "expo-router";
 import { ROLE_LABEL, type Member, type Role } from "@/data/types";
 import { useColors } from "@/hooks/useColors";
+import { ApiError, api } from "@/lib/api";
 
 function syncStatusLabel(
   state: "idle" | "syncing" | "offline" | "error",
@@ -123,6 +124,56 @@ export default function FamilyScreen() {
   const [editRole, setEditRole] = useState<Role>("limited_member");
   const [editNotes, setEditNotes] = useState("");
   const [editNotify, setEditNotify] = useState(true);
+  const [resendingId, setResendingId] = useState<string | null>(null);
+  const [resendStatus, setResendStatus] = useState<{
+    memberId: string;
+    kind: "ok" | "error";
+    message: string;
+  } | null>(null);
+
+  const resendInvite = async (member: Member) => {
+    if (!auth) return;
+    setResendingId(member.id);
+    setResendStatus(null);
+    try {
+      const res = await api.resendInvite(
+        auth.householdId,
+        member.id,
+        auth.token,
+      );
+      upsertMember({
+        ...member,
+        inviteSentAt: res.sentAt,
+        inviteLastError: undefined,
+      });
+      setResendStatus({
+        memberId: member.id,
+        kind: "ok",
+        message: "Invite email sent.",
+      });
+    } catch (err) {
+      let message = "Couldn't send invite. Try again later.";
+      if (err instanceof ApiError) {
+        if (err.code === "email_not_configured") {
+          message =
+            "Email delivery isn't configured on the server yet. Share the invite code in person for now.";
+        } else if (err.code === "no_invite_email") {
+          message = "This member doesn't have an email on file.";
+        } else if (err.code === "member_already_joined") {
+          message = "This member has already joined.";
+        } else if (err.code === "not_allowed") {
+          message = "Only managers can resend invites.";
+        }
+      }
+      setResendStatus({ memberId: member.id, kind: "error", message });
+      upsertMember({
+        ...member,
+        inviteLastError: err instanceof ApiError ? err.code : "send_failed",
+      });
+    } finally {
+      setResendingId(null);
+    }
+  };
 
   const openEdit = (m: Member) => {
     setEditing(m);
@@ -369,14 +420,90 @@ export default function FamilyScreen() {
                             </Text>
                           ) : null}
                         </View>
-                        <Badge
-                          label={ROLE_LABEL[m.role]}
-                          tone={ROLE_TONE[m.role]}
-                          style={{ marginTop: 4 }}
-                        />
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            gap: 6,
+                            flexWrap: "wrap",
+                            marginTop: 4,
+                          }}
+                        >
+                          <Badge
+                            label={ROLE_LABEL[m.role]}
+                            tone={ROLE_TONE[m.role]}
+                          />
+                          {m.invitePending ? (
+                            <Badge
+                              label={
+                                m.inviteSentAt
+                                  ? "Invite sent"
+                                  : m.inviteLastError
+                                    ? "Invite failed"
+                                    : "Pending"
+                              }
+                              tone={m.inviteLastError ? "warn" : "muted"}
+                            />
+                          ) : null}
+                        </View>
                       </View>
                       <Feather name="chevron-right" size={18} color={c.mutedForeground} />
                     </View>
+
+                    {m.invitePending && m.inviteEmail && canManageMembers ? (
+                      <View
+                        style={{
+                          marginTop: 10,
+                          paddingTop: 10,
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: c.border,
+                          gap: 6,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: "Inter_500Medium",
+                            fontSize: 12,
+                            color: c.mutedForeground,
+                          }}
+                        >
+                          {m.inviteSentAt
+                            ? `Last emailed ${new Date(m.inviteSentAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} → ${m.inviteEmail}`
+                            : `Invite queued for ${m.inviteEmail}`}
+                        </Text>
+                        {resendStatus && resendStatus.memberId === m.id ? (
+                          <Text
+                            style={{
+                              fontFamily: "Inter_500Medium",
+                              fontSize: 12,
+                              color:
+                                resendStatus.kind === "ok"
+                                  ? c.primary
+                                  : c.destructive,
+                            }}
+                          >
+                            {resendStatus.message}
+                          </Text>
+                        ) : null}
+                        <View style={{ flexDirection: "row", gap: 8 }}>
+                          <PillButton
+                            label={
+                              resendingId === m.id
+                                ? "Sending…"
+                                : m.inviteSentAt || m.inviteLastError
+                                  ? "Resend invite email"
+                                  : "Send invite email"
+                            }
+                            small
+                            variant="ghost"
+                            icon="mail"
+                            disabled={resendingId === m.id}
+                            onPress={() => {
+                              void resendInvite(m);
+                            }}
+                          />
+                        </View>
+                      </View>
+                    ) : null}
 
                     {(m.dietary.length > 0 ||
                       m.dislikes.length > 0 ||
