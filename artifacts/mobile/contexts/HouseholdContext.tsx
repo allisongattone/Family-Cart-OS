@@ -25,6 +25,7 @@ import type {
   Task,
 } from "@/data/types";
 import { api, ApiError } from "@/lib/api";
+import { mergeHouseholdData } from "@/lib/merge";
 
 const CACHE_KEY_PREFIX = "fco.household.cache.";
 const PUSH_DEBOUNCE_MS = 600;
@@ -125,9 +126,11 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     householdRef.current = household;
   }, [household]);
 
-  // Snapshot of the last household data successfully pushed to the server,
-  // so we can detect "no real changes" and avoid useless network traffic.
+  // Snapshot of the last household data successfully pushed to (or pulled
+  // from) the server. We keep both a JSON form (for fast equality checks)
+  // and a parsed object (for use as the `base` in three-way merges).
   const lastPushedJsonRef = useRef<string>("");
+  const lastPushedDataRef = useRef<Household | null>(null);
 
   // While a local push is in-flight (or pending in debounce), suppress
   // remote-state replacement so we don't clobber the user's edits.
@@ -160,6 +163,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
             setHousehold({ ...parsed.data, currentUserId: auth.memberId });
             versionRef.current = parsed.version ?? 0;
             lastPushedJsonRef.current = JSON.stringify(parsed.data);
+            lastPushedDataRef.current = parsed.data;
           }
         }
       } catch {
@@ -179,6 +183,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
         setHousehold(next);
         versionRef.current = res.version;
         lastPushedJsonRef.current = JSON.stringify(data);
+        lastPushedDataRef.current = data;
         setLastSyncedAt(res.updatedAt);
         setSyncState("idle");
       } catch (err) {
@@ -224,13 +229,45 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     pushInFlightRef.current = true;
     setSyncState("syncing");
     try {
+      // Strip currentUserId (per-device UI selector) from base/data so it
+      // doesn't perturb the merge — the server treats it as scalar but each
+      // device wants its own value preserved locally.
+      const base = lastPushedDataRef.current;
       const res = await api.putHousehold(
         auth.householdId,
         auth.token,
         snapshot,
+        base ?? undefined,
       );
       versionRef.current = res.version;
-      lastPushedJsonRef.current = json;
+      // The server returns the post-merge document. Use it as the new base
+      // for the next push and, when safe, fold any concurrent remote edits
+      // back into local state so the UI reflects them immediately.
+      const merged = (res.data as Household | undefined) ?? snapshot;
+      lastPushedDataRef.current = merged;
+      lastPushedJsonRef.current = JSON.stringify(merged);
+      const mergedJson = JSON.stringify(merged);
+      if (mergedJson !== json) {
+        const localNow = householdRef.current;
+        const localJson = JSON.stringify(localNow);
+        if (localJson === json) {
+          // No edits arrived during the push — adopt the merged document.
+          setHousehold({
+            ...(merged as Household),
+            currentUserId: auth.memberId,
+          });
+        } else {
+          // The user kept editing while we were pushing. Rebase those edits
+          // on top of the merged document so the next push sends a clean
+          // diff against the new base.
+          const rebased = mergeHouseholdData<Household>(
+            merged,
+            snapshot,
+            localNow,
+          );
+          setHousehold({ ...rebased, currentUserId: auth.memberId });
+        }
+      }
       setLastSyncedAt(res.updatedAt);
       setSyncState("idle");
     } catch (err) {
@@ -290,13 +327,14 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       setHousehold({ ...data, currentUserId: auth.memberId });
       versionRef.current = res.version;
       lastPushedJsonRef.current = JSON.stringify(data);
+      lastPushedDataRef.current = data;
       setLastSyncedAt(res.updatedAt);
     };
 
     const loop = async () => {
       while (!cancelled) {
-        // Skip remote pulls while local edits are pending — last-write-wins
-        // means our outgoing push will be authoritative anyway. Wait briefly
+        // Skip remote pulls while local edits are pending — our outgoing
+        // push will three-way-merge with the server anyway. Wait briefly
         // and re-check.
         if (pendingPushRef.current || pushInFlightRef.current) {
           await new Promise((r) => setTimeout(r, 250));
@@ -420,8 +458,11 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       ? { ...fresh, currentUserId: auth.memberId }
       : fresh;
     setHousehold(next);
-    // Force-push the reset state to the server.
+    // Force-push the reset state to the server. Clearing the base means the
+    // server will replace whatever it has rather than three-way-merging the
+    // demo seed with the existing household.
     lastPushedJsonRef.current = "";
+    lastPushedDataRef.current = null;
     schedulePush();
   }, [cacheKey, auth, schedulePush]);
 

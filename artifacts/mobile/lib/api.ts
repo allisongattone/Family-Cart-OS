@@ -130,6 +130,14 @@ export type VersionResponse = {
   updatedAt: string;
 };
 
+export type PutHouseholdResponse = {
+  version: number;
+  updatedAt: string;
+  // The server returns the post-merge document so the client can rebase
+  // local state when another device's edits were merged in.
+  data?: unknown;
+};
+
 export const api = {
   signup: (input: SignupInput) =>
     apiFetch<AuthResponse>("/household-auth/signup", {
@@ -158,11 +166,16 @@ export const api = {
       `/households/${id}/version?since=${since}&wait=${waitSeconds}`,
       { token, signal },
     ),
-  putHousehold: (id: string, token: string, data: unknown) =>
-    apiFetch<VersionResponse>(`/households/${id}`, {
+  putHousehold: (
+    id: string,
+    token: string,
+    data: unknown,
+    base?: unknown,
+  ) =>
+    apiFetch<PutHouseholdResponse>(`/households/${id}`, {
       method: "PUT",
       token,
-      body: { data },
+      body: base !== undefined ? { data, base } : { data },
     }),
   resendInvite: (
     householdId: string,

@@ -8,6 +8,8 @@ import {
   householdsTable,
 } from "@workspace/db";
 
+import { mergeHouseholdData } from "./merge";
+
 export type HouseholdRecord = {
   id: string;
   code: string;
@@ -151,6 +153,31 @@ export async function updateHousehold(
     updatedAt: record.updatedAt,
   });
   return record;
+}
+
+export async function mergeHousehold(
+  id: string,
+  base: unknown,
+  next: unknown,
+): Promise<HouseholdRecord | null> {
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(householdsTable)
+      .where(eq(householdsTable.id, id));
+    if (!existing) return null;
+    const merged = mergeHouseholdData(existing.data, base, next);
+    const [row] = await tx
+      .update(householdsTable)
+      .set({
+        data: merged as Record<string, unknown>,
+        version: existing.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(eq(householdsTable.id, id))
+      .returning();
+    return row ? rowToRecord(row) : null;
+  });
 }
 
 export async function createSession(input: {

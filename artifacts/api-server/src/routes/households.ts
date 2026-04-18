@@ -7,6 +7,7 @@ import {
 import { logger } from "../lib/logger";
 import {
   getHousehold,
+  mergeHousehold,
   onHouseholdUpdate,
   updateHousehold,
 } from "../lib/store";
@@ -119,17 +120,28 @@ router.put("/households/:id", async (req, res) => {
     res.status(403).json({ error: "forbidden" });
     return;
   }
-  const body = (req.body ?? {}) as { data?: unknown };
+  const body = (req.body ?? {}) as { data?: unknown; base?: unknown };
   if (!body.data || typeof body.data !== "object") {
     res.status(400).json({ error: "data_required" });
     return;
   }
-  const record = await updateHousehold(req.params.id, body.data);
+  // When the client provides the base snapshot it last saw from the server,
+  // perform a per-record three-way merge so concurrent edits from another
+  // device don't get clobbered. Without a base we fall back to the original
+  // last-write-wins behaviour for compatibility.
+  const record =
+    body.base !== undefined && body.base !== null && typeof body.base === "object"
+      ? await mergeHousehold(req.params.id, body.base, body.data)
+      : await updateHousehold(req.params.id, body.data);
   if (!record) {
     res.status(404).json({ error: "not_found" });
     return;
   }
-  res.json({ version: record.version, updatedAt: record.updatedAt });
+  res.json({
+    version: record.version,
+    updatedAt: record.updatedAt,
+    data: record.data,
+  });
 });
 
 router.post(
