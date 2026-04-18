@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
@@ -52,12 +52,24 @@ export default function HomeScreen() {
   const canEditBudget = canDo("edit_budget");
   const canManageRuns = canDo("edit_cart");
   const [editingBudget, setEditingBudget] = useState(false);
+
+  // If the viewer loses the relevant permission while a modal is open
+  // (e.g. they were demoted by an owner remotely), close it so they don't
+  // keep typing into a sheet whose save will silently fail.
+  useEffect(() => {
+    if (!canEditBudget && editingBudget) setEditingBudget(false);
+  }, [canEditBudget, editingBudget]);
   const [budgetDraft, setBudgetDraft] = useState("");
   const [runEditor, setRunEditor] = useState<
     | { mode: "create" }
     | { mode: "edit"; runId: string }
     | null
   >(null);
+
+  useEffect(() => {
+    if (!canManageRuns && runEditor) setRunEditor(null);
+  }, [canManageRuns, runEditor]);
+
   const [runStoreId, setRunStoreId] = useState(household.stores[0]?.id ?? "");
   const [runDate, setRunDate] = useState("");
   const [runTime, setRunTime] = useState("");

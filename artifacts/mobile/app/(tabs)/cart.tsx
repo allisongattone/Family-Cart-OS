@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
@@ -56,6 +56,7 @@ export default function CartScreen() {
   } = useHousehold();
   const canEditCart = canDo("edit_cart");
   const [tagging, setTagging] = useState<CartItem | null>(null);
+
   const upcomingRunsForTag = useMemo(
     () =>
       household.storeRuns
@@ -66,6 +67,16 @@ export default function CartScreen() {
 
   const [strategy, setStrategy] = useState<StoreStrategy>("balanced");
   const [adding, setAdding] = useState(false);
+
+  // Close any open cart-editing modals if the viewer loses cart-edit
+  // permission while interacting with them (e.g. demoted live by an owner).
+  useEffect(() => {
+    if (!canEditCart) {
+      if (tagging) setTagging(null);
+      if (adding) setAdding(false);
+    }
+  }, [canEditCart, tagging, adding]);
+
   const [draftName, setDraftName] = useState("");
   const [draftStore, setDraftStore] = useState(household.stores[0]!.id);
   const [draftPrice, setDraftPrice] = useState("");

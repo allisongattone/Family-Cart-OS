@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
@@ -65,6 +65,16 @@ export default function PantryScreen() {
   const [tab, setTab] = useState<PantryLocation>("pantry");
   const [editing, setEditing] = useState<PantryItem | null>(null);
   const [adding, setAdding] = useState(false);
+
+  // If the viewer's pantry-edit permission disappears mid-edit (because an
+  // owner demoted them remotely), close any open editor or add-item sheet.
+  useEffect(() => {
+    if (!canEditPantry) {
+      if (editing) setEditing(null);
+      if (adding) setAdding(false);
+    }
+  }, [canEditPantry, editing, adding]);
+
   const [draftName, setDraftName] = useState("");
   const [draftLoc, setDraftLoc] = useState<PantryLocation>("pantry");
   const [draftCat, setDraftCat] = useState<ItemCategory>("pantry");

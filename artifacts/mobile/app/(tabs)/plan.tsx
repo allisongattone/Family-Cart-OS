@@ -525,12 +525,14 @@ export default function PlanScreen() {
                     title="Nothing planned"
                     body={`Add a ${slot} for ${DAYS[selectedDay]}.`}
                     action={
-                      <PillButton
-                        label="Auto pick"
-                        icon="zap"
-                        small
-                        onPress={() => swapMealAt(selectedDay, slot)}
-                      />
+                      canEditPlan ? (
+                        <PillButton
+                          label="Auto pick"
+                          icon="zap"
+                          small
+                          onPress={() => swapMealAt(selectedDay, slot)}
+                        />
+                      ) : undefined
                     }
                   />
                 )}

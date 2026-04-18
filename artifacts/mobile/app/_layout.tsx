@@ -19,6 +19,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { RemoteChangeToasts } from "@/components/RemoteChangeToasts";
+import { RoleChangeBanner } from "@/components/RoleChangeBanner";
 import {
   HouseholdAuthProvider,
   useHouseholdAuth,
@@ -228,6 +229,7 @@ export default function RootLayout() {
                         <InviteDeepLinkHandler />
                         <RootStack />
                         <RemoteChangeToasts />
+                        <RoleChangeBanner />
                       </HouseholdAuthGate>
                     </HouseholdProvider>
                   </HouseholdAuthProvider>

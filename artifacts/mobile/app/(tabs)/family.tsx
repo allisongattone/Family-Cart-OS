@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
@@ -143,6 +143,13 @@ export default function FamilyScreen() {
   >(null);
 
   const isOwner = currentUser.role === "manager";
+
+  // If the viewer loses the right to manage members while a member-edit
+  // modal is open, close it so they don't keep typing into a form whose
+  // save button will silently fail.
+  useEffect(() => {
+    if (!canManageMembers && editing) setEditing(null);
+  }, [canManageMembers, editing]);
   // Adults eligible to be promoted/demoted or to receive ownership.
   const adultMembers = useMemo(
     () =>

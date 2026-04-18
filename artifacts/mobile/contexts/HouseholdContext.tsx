@@ -25,6 +25,7 @@ import type {
   StoreRun,
   Task,
 } from "@/data/types";
+import { ROLE_LABEL } from "@/data/types";
 import { api, ApiError } from "@/lib/api";
 import { mergeHouseholdData } from "@/lib/merge";
 
@@ -52,6 +53,49 @@ export type RemoteNotice = {
   summary: string;
 };
 
+// A more prominent, persistent notice surfaced when the *current viewer's*
+// own role or capabilities changed remotely (e.g. the Owner promoted them to
+// Co-admin, demoted them, or transferred ownership to them). Lives separately
+// from the toast stack so it can stick around until the user acknowledges it.
+export type RoleChangeNotice = {
+  id: string;
+  at: number;
+  prevRole: Role;
+  newRole: Role;
+  newRoleLabel: string;
+  // Capabilities the viewer now has that they didn't before, and ones they
+  // had but no longer do, after applying the new role + extra grants.
+  gained: Capability[];
+  lost: Capability[];
+  // Best-guess actor name pulled from the matching role_change activity entry.
+  actorName: string;
+  // Convenience flag for the "you became Owner" headline.
+  becameOwner: boolean;
+};
+
+// The full set of capabilities we diff against when announcing a role change.
+const ALL_CAPS: Capability[] = [
+  "approve_requests",
+  "edit_budget",
+  "edit_pantry",
+  "edit_cart",
+  "edit_plan",
+  "manage_members",
+  "submit_request",
+  "vote",
+];
+
+export const CAPABILITY_LABEL: Record<Capability, string> = {
+  approve_requests: "approve requests",
+  edit_budget: "edit the weekly budget",
+  edit_pantry: "edit the pantry",
+  edit_cart: "edit the cart",
+  edit_plan: "edit the meal plan",
+  manage_members: "manage members",
+  submit_request: "submit requests",
+  vote: "vote on requests",
+};
+
 // How long a remote-change toast stays on screen before auto-dismissing.
 const NOTICE_TTL_MS = 6000;
 // How long a list row stays visually highlighted after a remote change.
@@ -75,6 +119,10 @@ type Ctx = {
   dismissNotice: (id: string) => void;
   clearNotices: () => void;
   isRecentlyChanged: (id: string) => boolean;
+
+  // role-change awareness (viewer's own role/caps changed remotely)
+  roleChangeNotice: RoleChangeNotice | null;
+  acknowledgeRoleChange: () => void;
 
   // permissions
   canDo: (cap: Capability) => boolean;
@@ -148,6 +196,8 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   const [recentRemoteIds, setRecentRemoteIds] = useState<Record<string, number>>(
     {},
   );
+  const [roleChangeNotice, setRoleChangeNotice] =
+    useState<RoleChangeNotice | null>(null);
 
   const cacheKey = auth ? `${CACHE_KEY_PREFIX}${auth.householdId}` : null;
 
@@ -252,6 +302,51 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       if (Object.keys(changed).length > 0) {
         setRecentRemoteIds((curr) => ({ ...curr, ...changed }));
       }
+
+      // Detect a change to the *viewer's own* role or capabilities. We diff
+      // the effective capability set so a manager flipping
+      // `extraCapabilities` (e.g. revoking grocery-shopping powers) also
+      // surfaces a banner — not just role-name swaps.
+      const prevMe = prev.members.find((m) => m.id === viewerId);
+      const nextMe = next.members.find((m) => m.id === viewerId);
+      if (prevMe && nextMe) {
+        const prevCaps = new Set(
+          ALL_CAPS.filter((cap) => memberCan(prevMe, cap)),
+        );
+        const nextCaps = new Set(
+          ALL_CAPS.filter((cap) => memberCan(nextMe, cap)),
+        );
+        const gained = ALL_CAPS.filter(
+          (c) => nextCaps.has(c) && !prevCaps.has(c),
+        );
+        const lost = ALL_CAPS.filter(
+          (c) => prevCaps.has(c) && !nextCaps.has(c),
+        );
+        const roleChanged = prevMe.role !== nextMe.role;
+        if (roleChanged || gained.length > 0 || lost.length > 0) {
+          // Find the most recent role_change activity that's new in this
+          // diff so we can attribute the change to its actor.
+          const prevActIdSet = new Set(prev.activity.map((a) => a.id));
+          const triggering = next.activity.find(
+            (a) => a.kind === "role_change" && !prevActIdSet.has(a.id),
+          );
+          const actor = triggering
+            ? next.members.find((m) => m.id === triggering.actorId)
+            : null;
+          setRoleChangeNotice({
+            id: triggering?.id ?? newId("rc"),
+            at: Date.now(),
+            prevRole: prevMe.role,
+            newRole: nextMe.role,
+            newRoleLabel: ROLE_LABEL[nextMe.role],
+            gained,
+            lost,
+            actorName: actor?.name ?? "An owner",
+            becameOwner:
+              prevMe.role !== "manager" && nextMe.role === "manager",
+          });
+        }
+      }
     },
     [],
   );
@@ -262,6 +357,10 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearNotices = useCallback(() => {
     setRemoteNotices([]);
+  }, []);
+
+  const acknowledgeRoleChange = useCallback(() => {
+    setRoleChangeNotice(null);
   }, []);
 
   const isRecentlyChanged = useCallback(
@@ -302,6 +401,9 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     setReady(false);
+    // Drop any role-change banner left over from a previous session so it
+    // doesn't follow the user across households.
+    setRoleChangeNotice(null);
     let mounted = true;
     const ac = new AbortController();
     (async () => {
@@ -624,6 +726,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     // and highlights so the UI starts from a clean state.
     setRemoteNotices([]);
     setRecentRemoteIds({});
+    setRoleChangeNotice(null);
     // Force-push the reset state to the server. Clearing the base means the
     // server will replace whatever it has rather than three-way-merging the
     // demo seed with the existing household.
@@ -1467,6 +1570,8 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     dismissNotice,
     clearNotices,
     isRecentlyChanged,
+    roleChangeNotice,
+    acknowledgeRoleChange,
     canDo,
     setBudget,
     upsertPantryItem,
