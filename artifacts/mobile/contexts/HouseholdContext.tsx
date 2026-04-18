@@ -40,6 +40,10 @@ const newId = (prefix: string) =>
 
 type SyncState = "idle" | "syncing" | "offline" | "error";
 
+export type RemoveMemberResult =
+  | { ok: true }
+  | { ok: false; reason: "not_allowed" | "not_found" | "owner_must_transfer" };
+
 export type RemoteNotice = {
   id: string;
   at: number;
@@ -111,7 +115,7 @@ type Ctx = {
 
   // members
   upsertMember: (m: Member) => void;
-  removeMember: (id: string) => void;
+  removeMember: (id: string) => RemoveMemberResult;
   setMemberRole: (memberId: string, role: Role) => void;
   transferOwnership: (memberId: string) => void;
 
@@ -1190,15 +1194,26 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     [update, guard],
   );
 
+  // Returns a structured result so callers can react to the “Owner must
+  // transfer ownership first” case with a user-facing prompt rather than
+  // a silent no-op. The server enforces the single-Owner invariant too,
+  // but we surface the rule client-side to coach the user.
   const removeMember = useCallback(
-    (id: string) =>
-      guard("manage_members", () =>
-        update((h) => ({
-          ...h,
-          members: h.members.filter((m) => m.id !== id),
-        })),
-      ),
-    [update, guard],
+    (id: string): RemoveMemberResult => {
+      if (!isAllowed("manage_members"))
+        return { ok: false, reason: "not_allowed" };
+      const h = householdRef.current;
+      const target = h.members.find((m) => m.id === id);
+      if (!target) return { ok: false, reason: "not_found" };
+      if (target.role === "manager")
+        return { ok: false, reason: "owner_must_transfer" };
+      update((curr) => ({
+        ...curr,
+        members: curr.members.filter((m) => m.id !== id),
+      }));
+      return { ok: true };
+    },
+    [update, isAllowed],
   );
 
   // Change a member's role. Refuses to change the current Owner's role

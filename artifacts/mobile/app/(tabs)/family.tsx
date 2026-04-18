@@ -83,6 +83,7 @@ export default function FamilyScreen() {
     currentUser,
     setCurrentUser,
     upsertMember,
+    removeMember,
     setMemberRole,
     transferOwnership,
     decideApproval,
@@ -134,6 +135,12 @@ export default function FamilyScreen() {
     message: string;
   } | null>(null);
   const [transferTarget, setTransferTarget] = useState<Member | null>(null);
+  // When set, show the “you’re the only Owner” coaching modal. The action
+  // tells the modal which entry point the user came from so we can tailor
+  // the title and which escape-hatch button (if any) to surface.
+  const [ownerExitPrompt, setOwnerExitPrompt] = useState<
+    null | "sign_out" | "leave"
+  >(null);
 
   const isOwner = currentUser.role === "manager";
   // Adults eligible to be promoted/demoted or to receive ownership.
@@ -144,6 +151,35 @@ export default function FamilyScreen() {
       ),
     [household.members, currentUser.id],
   );
+  // Eligible recipients for ownership: any non-child adult that has already
+  // accepted their invite (an outstanding invitee can't receive ownership).
+  const ownershipCandidates = useMemo(
+    () => adultMembers.filter((m) => !m.invitePending),
+    [adultMembers],
+  );
+
+  const handleSignOutPress = () => {
+    if (isOwner) {
+      setOwnerExitPrompt("sign_out");
+      return;
+    }
+    void signOut();
+  };
+
+  const handleLeavePress = () => {
+    // Owner can't leave — coach them through transfer first.
+    if (isOwner) {
+      setOwnerExitPrompt("leave");
+      return;
+    }
+    const result = removeMember(currentUser.id);
+    if (result.ok) {
+      void signOut();
+    } else if (result.reason === "owner_must_transfer") {
+      // Defensive: in case role changed under us mid-render.
+      setOwnerExitPrompt("leave");
+    }
+  };
 
   const resendInvite = async (member: Member) => {
     if (!auth) return;
@@ -604,12 +640,43 @@ export default function FamilyScreen() {
                 {adultMembers.length === 0 ? (
                   <Card>
                     <EmptyState
-                      icon="users"
-                      title="No other adults yet"
-                      body="Invite an adult member first, then you can promote them to Co-admin or transfer ownership."
+                      icon="user-plus"
+                      title="You're the only adult"
+                      body="Invite another adult before signing out — otherwise nobody can take over if you lose access. Once they join, you can promote them to Co-admin or transfer ownership."
                     />
                   </Card>
-                ) : (
+                ) : ownershipCandidates.length === 0 ? (
+                  <Card style={{ marginBottom: 10 }}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        gap: 10,
+                        alignItems: "flex-start",
+                      }}
+                    >
+                      <Feather
+                        name="alert-circle"
+                        size={18}
+                        color={c.mutedForeground}
+                        style={{ marginTop: 2 }}
+                      />
+                      <Text
+                        style={{
+                          flex: 1,
+                          fontFamily: "Inter_400Regular",
+                          fontSize: 12.5,
+                          color: c.mutedForeground,
+                          lineHeight: 18,
+                        }}
+                      >
+                        No one has accepted their invite yet. Invite or remind
+                        another adult so you have someone to hand ownership to
+                        before signing out.
+                      </Text>
+                    </View>
+                  </Card>
+                ) : null}
+                {adultMembers.length === 0 ? null : (
                   <View style={{ gap: 10 }}>
                     {adultMembers.map((m) => {
                       const isCoAdmin = m.role === "co_manager";
@@ -721,10 +788,16 @@ export default function FamilyScreen() {
                 label="Sign out"
                 variant="ghost"
                 icon="log-out"
-                onPress={() => {
-                  void signOut();
-                }}
+                onPress={handleSignOutPress}
               />
+              {canManageMembers ? (
+                <PillButton
+                  label="Leave household"
+                  variant="ghost"
+                  icon="user-x"
+                  onPress={handleLeavePress}
+                />
+              ) : null}
             </View>
             {auth ? (
               <Text
@@ -1721,6 +1794,102 @@ export default function FamilyScreen() {
                   setTransferTarget(null);
                 }}
               />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Owner exit (sign out / leave) coaching modal */}
+      <Modal
+        visible={ownerExitPrompt !== null}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setOwnerExitPrompt(null)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "center",
+            paddingHorizontal: 24,
+          }}
+          onPress={() => setOwnerExitPrompt(null)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: c.background,
+              borderRadius: 20,
+              padding: 20,
+              gap: 12,
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: 18,
+                color: c.foreground,
+              }}
+            >
+              {ownerExitPrompt === "leave"
+                ? "You're the only Owner — you can't leave yet"
+                : "You're the only Owner"}
+            </Text>
+            <Text
+              style={{
+                fontFamily: "Inter_400Regular",
+                fontSize: 13,
+                color: c.mutedForeground,
+                lineHeight: 19,
+              }}
+            >
+              {ownershipCandidates.length === 0
+                ? adultMembers.length === 0
+                  ? ownerExitPrompt === "leave"
+                    ? "Invite another adult first, then hand ownership to them. Otherwise your household would be left with no Owner."
+                    : "If you sign out without inviting another adult, your household could lose admin access. Invite someone first, then transfer ownership before signing out."
+                  : "Nobody has accepted their invite yet. Wait for another adult to join, then transfer ownership before " +
+                    (ownerExitPrompt === "leave" ? "leaving." : "signing out.")
+                : "Transfer ownership to another adult first so your household keeps an active Owner."}
+            </Text>
+            <View
+              style={{
+                flexDirection: "row",
+                gap: 8,
+                justifyContent: "flex-end",
+                marginTop: 4,
+                flexWrap: "wrap",
+              }}
+            >
+              <PillButton
+                label="Cancel"
+                variant="ghost"
+                small
+                onPress={() => setOwnerExitPrompt(null)}
+              />
+              {ownershipCandidates.length > 0 ? (
+                <PillButton
+                  label="Transfer first"
+                  small
+                  icon="key"
+                  onPress={() => {
+                    setOwnerExitPrompt(null);
+                    setTransferTarget(ownershipCandidates[0]!);
+                  }}
+                />
+              ) : null}
+              {ownerExitPrompt === "sign_out" ? (
+                <PillButton
+                  label="Sign out anyway"
+                  variant="danger"
+                  small
+                  icon="log-out"
+                  onPress={() => {
+                    setOwnerExitPrompt(null);
+                    void signOut();
+                  }}
+                />
+              ) : null}
             </View>
           </Pressable>
         </Pressable>
