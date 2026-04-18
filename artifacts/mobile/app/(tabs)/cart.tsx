@@ -50,9 +50,18 @@ export default function CartScreen() {
     updateCartItem,
     removeCartItem,
     syncCartFromPantryAndPlan,
+    linkCartItemToRun,
     canDo,
   } = useHousehold();
   const canEditCart = canDo("edit_cart");
+  const [tagging, setTagging] = useState<CartItem | null>(null);
+  const upcomingRunsForTag = useMemo(
+    () =>
+      household.storeRuns
+        .filter((r) => r.status !== "done")
+        .sort((a, b) => a.scheduledFor.localeCompare(b.scheduledFor)),
+    [household.storeRuns],
+  );
 
   const [strategy, setStrategy] = useState<StoreStrategy>("balanced");
   const [adding, setAdding] = useState(false);
@@ -435,6 +444,20 @@ export default function CartScreen() {
                                   tone="muted"
                                 />
                               ) : null}
+                              {item.storeRunId ? (() => {
+                                const run = household.storeRuns.find(
+                                  (r) => r.id === item.storeRunId,
+                                );
+                                if (!run) return null;
+                                const d = new Date(run.scheduledFor);
+                                return (
+                                  <Badge
+                                    icon="calendar"
+                                    label={`Run ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`}
+                                    tone="info"
+                                  />
+                                );
+                              })() : null}
                             </View>
                           </View>
                           <View style={{ alignItems: "flex-end", gap: 6 }}>
@@ -460,6 +483,36 @@ export default function CartScreen() {
                               }
                               min={1}
                             />
+                            {canEditCart ? (
+                              <Pressable
+                                onPress={() => setTagging(item)}
+                                hitSlop={8}
+                                style={{
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 4,
+                                  borderRadius: 999,
+                                  backgroundColor: c.muted,
+                                }}
+                              >
+                                <Feather
+                                  name="map-pin"
+                                  size={11}
+                                  color={c.mutedForeground}
+                                />
+                                <Text
+                                  style={{
+                                    fontFamily: "Inter_600SemiBold",
+                                    fontSize: 11,
+                                    color: c.mutedForeground,
+                                  }}
+                                >
+                                  {item.storeRunId ? "Re-tag" : "Tag to run"}
+                                </Text>
+                              </Pressable>
+                            ) : null}
                           </View>
                         </View>
                       </View>
@@ -719,6 +772,166 @@ export default function CartScreen() {
                 onPress={handleAdd}
                 disabled={!draftName.trim()}
                 style={{ flex: 1, justifyContent: "center" }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Tag-to-run sheet */}
+      <Modal
+        visible={tagging !== null}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setTagging(null)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "flex-end",
+          }}
+          onPress={() => setTagging(null)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: c.background,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 20,
+              paddingBottom: insets.bottom + 20,
+              gap: 12,
+            }}
+          >
+            <View
+              style={{
+                width: 36,
+                height: 4,
+                borderRadius: 2,
+                backgroundColor: c.border,
+                alignSelf: "center",
+                marginBottom: 4,
+              }}
+            />
+            <Text
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: 20,
+                color: c.foreground,
+              }}
+            >
+              Tag to a store run
+            </Text>
+            {tagging ? (
+              <Text
+                style={{
+                  fontFamily: "Inter_500Medium",
+                  fontSize: 13,
+                  color: c.mutedForeground,
+                }}
+              >
+                {tagging.name} will be marked purchased automatically when the
+                run is done.
+              </Text>
+            ) : null}
+            {upcomingRunsForTag.length === 0 ? (
+              <EmptyState
+                icon="map-pin"
+                title="No upcoming runs"
+                body="Plan a store run from the Home tab first."
+              />
+            ) : (
+              <View style={{ gap: 8 }}>
+                {upcomingRunsForTag.map((r) => {
+                  const store = household.stores.find((s) => s.id === r.storeId);
+                  const assigned = household.members.find(
+                    (m) => m.id === r.assignedToId,
+                  );
+                  const d = new Date(r.scheduledFor);
+                  const active = tagging?.storeRunId === r.id;
+                  return (
+                    <Pressable
+                      key={r.id}
+                      onPress={() => {
+                        if (!tagging) return;
+                        linkCartItemToRun(tagging.id, r.id);
+                        setTagging(null);
+                      }}
+                      style={{
+                        padding: 12,
+                        borderRadius: 14,
+                        backgroundColor: active ? c.foreground : c.muted,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 10,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 5,
+                          backgroundColor: store?.color ?? c.border,
+                        }}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{
+                            fontFamily: "Inter_600SemiBold",
+                            fontSize: 14,
+                            color: active ? c.background : c.foreground,
+                          }}
+                        >
+                          {store?.name ?? "Store"}
+                        </Text>
+                        <Text
+                          style={{
+                            fontFamily: "Inter_500Medium",
+                            fontSize: 12,
+                            color: active ? c.background : c.mutedForeground,
+                            marginTop: 2,
+                          }}
+                        >
+                          {d.toLocaleDateString(undefined, {
+                            weekday: "short",
+                            month: "short",
+                            day: "numeric",
+                          })}{" "}
+                          •{" "}
+                          {d.toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                          {assigned ? ` • ${assigned.name}` : ""}
+                        </Text>
+                      </View>
+                      {active ? (
+                        <Feather name="check" size={16} color={c.background} />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+              {tagging?.storeRunId ? (
+                <PillButton
+                  label="Untag"
+                  variant="ghost"
+                  icon="x"
+                  onPress={() => {
+                    if (!tagging) return;
+                    linkCartItemToRun(tagging.id, null);
+                    setTagging(null);
+                  }}
+                />
+              ) : null}
+              <View style={{ flex: 1 }} />
+              <PillButton
+                label="Close"
+                variant="ghost"
+                onPress={() => setTagging(null)}
               />
             </View>
           </Pressable>

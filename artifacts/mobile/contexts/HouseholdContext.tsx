@@ -83,8 +83,10 @@ type Ctx = {
   addTask: (t: Omit<Task, "id" | "done">) => void;
 
   // store runs
-  addStoreRun: (s: Omit<StoreRun, "id" | "status">) => void;
+  createStoreRun: (s: Omit<StoreRun, "id" | "status"> & { status?: StoreRun["status"] }) => void;
   updateStoreRun: (id: string, patch: Partial<StoreRun>) => void;
+  deleteStoreRun: (id: string) => void;
+  linkCartItemToRun: (cartItemId: string, runId: string | null) => void;
 
   // members
   upsertMember: (m: Member) => void;
@@ -890,25 +892,128 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   // ---------- Store Runs ----------
-  const addStoreRun = useCallback(
-    (s: Omit<StoreRun, "id" | "status">) =>
-      update((h) => ({
-        ...h,
-        storeRuns: [
-          ...h.storeRuns,
-          { ...s, id: newId("sr"), status: "planned" },
-        ],
-      })),
-    [update],
+  const createStoreRun = useCallback(
+    (s: Omit<StoreRun, "id" | "status"> & { status?: StoreRun["status"] }) =>
+      guard("edit_cart", () =>
+        update((h) => {
+          const run: StoreRun = {
+            id: newId("sr"),
+            storeId: s.storeId,
+            scheduledFor: s.scheduledFor,
+            assignedToId: s.assignedToId,
+            status: s.status ?? "planned",
+          };
+          const store = h.stores.find((x) => x.id === run.storeId);
+          return logActivity(
+            { ...h, storeRuns: [...h.storeRuns, run] },
+            "cart_add",
+            `Scheduled a ${store?.name ?? "store"} run`,
+          );
+        }),
+      ),
+    [update, guard, logActivity],
   );
 
   const updateStoreRun = useCallback(
     (id: string, patch: Partial<StoreRun>) =>
-      update((h) => ({
-        ...h,
-        storeRuns: h.storeRuns.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-      })),
-    [update],
+      guard("edit_cart", () =>
+        update((h) => {
+          const prev = h.storeRuns.find((s) => s.id === id);
+          if (!prev) return h;
+          const nextRun: StoreRun = { ...prev, ...patch };
+          const becomingDone =
+            patch.status === "done" && prev.status !== "done";
+          let next: Household = {
+            ...h,
+            storeRuns: h.storeRuns.map((s) => (s.id === id ? nextRun : s)),
+          };
+          if (becomingDone) {
+            const tagged = h.cart.filter(
+              (c) => c.storeRunId === id && c.status !== "purchased",
+            );
+            if (tagged.length > 0) {
+              next = {
+                ...next,
+                cart: next.cart.map((c) =>
+                  c.storeRunId === id && c.status !== "purchased"
+                    ? { ...c, status: "purchased" }
+                    : c,
+                ),
+              };
+              const store = h.stores.find((x) => x.id === nextRun.storeId);
+              next = logActivity(
+                next,
+                "cart_purchase",
+                `Completed ${store?.name ?? "store"} run — ${tagged.length} item${tagged.length === 1 ? "" : "s"} purchased`,
+              );
+            } else {
+              const store = h.stores.find((x) => x.id === nextRun.storeId);
+              next = logActivity(
+                next,
+                "cart_purchase",
+                `Completed ${store?.name ?? "store"} run`,
+              );
+            }
+          } else if (
+            patch.assignedToId !== undefined &&
+            patch.assignedToId !== prev.assignedToId
+          ) {
+            const assignee = h.members.find(
+              (m) => m.id === patch.assignedToId,
+            );
+            const store = h.stores.find((x) => x.id === nextRun.storeId);
+            next = logActivity(
+              next,
+              "cart_add",
+              assignee
+                ? `Assigned ${store?.name ?? "store"} run to ${assignee.name}`
+                : `Cleared assignee on ${store?.name ?? "store"} run`,
+            );
+          }
+          return next;
+        }),
+      ),
+    [update, guard, logActivity],
+  );
+
+  const deleteStoreRun = useCallback(
+    (id: string) =>
+      guard("edit_cart", () =>
+        update((h) => {
+          const target = h.storeRuns.find((s) => s.id === id);
+          if (!target) return h;
+          const store = h.stores.find((x) => x.id === target.storeId);
+          // Untag any cart items linked to this run.
+          const next: Household = {
+            ...h,
+            storeRuns: h.storeRuns.filter((s) => s.id !== id),
+            cart: h.cart.map((c) =>
+              c.storeRunId === id ? { ...c, storeRunId: undefined } : c,
+            ),
+          };
+          return logActivity(
+            next,
+            "cart_add",
+            `Cancelled ${store?.name ?? "store"} run`,
+          );
+        }),
+      ),
+    [update, guard, logActivity],
+  );
+
+  const linkCartItemToRun = useCallback(
+    (cartItemId: string, runId: string | null) =>
+      guard("edit_cart", () =>
+        update((h) => ({
+          ...h,
+          cart: h.cart.map((c) =>
+            c.id === cartItemId
+              ? { ...c, storeRunId: runId ?? undefined }
+              : c,
+          ),
+        })),
+      ),
+    [update, guard],
   );
 
   // ---------- Members ----------
@@ -1206,8 +1311,10 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     removeMealAt,
     toggleTask,
     addTask,
-    addStoreRun,
+    createStoreRun,
     updateStoreRun,
+    deleteStoreRun,
+    linkCartItemToRun,
     upsertMember,
     removeMember,
     setMemberRole,

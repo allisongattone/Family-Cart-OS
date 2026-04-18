@@ -42,13 +42,26 @@ export default function HomeScreen() {
     toggleTask,
     syncCartFromPantryAndPlan,
     setBudget,
+    createStoreRun,
+    updateStoreRun,
+    deleteStoreRun,
     canDo,
   } = useHousehold();
   const canApprove = canDo("approve_requests");
   const canEditCart = canDo("edit_cart");
   const canEditBudget = canDo("edit_budget");
+  const canManageRuns = canDo("edit_cart");
   const [editingBudget, setEditingBudget] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState("");
+  const [runEditor, setRunEditor] = useState<
+    | { mode: "create" }
+    | { mode: "edit"; runId: string }
+    | null
+  >(null);
+  const [runStoreId, setRunStoreId] = useState(household.stores[0]?.id ?? "");
+  const [runDate, setRunDate] = useState("");
+  const [runTime, setRunTime] = useState("");
+  const [runAssignee, setRunAssignee] = useState<string | undefined>(undefined);
 
   const projectedSpend = useMemo(
     () =>
@@ -93,6 +106,76 @@ export default function HomeScreen() {
   const budgetPct = Math.min(1, projectedSpend / household.weeklyBudget);
   const budgetTone =
     budgetPct < 0.85 ? "success" : budgetPct < 1 ? "warn" : "danger";
+
+  const pad2 = (n: number) => n.toString().padStart(2, "0");
+  const formatDateInput = (d: Date) =>
+    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const formatTimeInput = (d: Date) =>
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+
+  const openCreateRun = () => {
+    if (household.stores.length === 0) return;
+    const now = new Date();
+    now.setHours(now.getHours() + 1, 0, 0, 0);
+    setRunStoreId(household.stores[0]!.id);
+    setRunDate(formatDateInput(now));
+    setRunTime(formatTimeInput(now));
+    setRunAssignee(undefined);
+    setRunEditor({ mode: "create" });
+  };
+
+  const openEditRun = (runId: string) => {
+    const run = household.storeRuns.find((r) => r.id === runId);
+    if (!run) return;
+    const d = new Date(run.scheduledFor);
+    setRunStoreId(run.storeId);
+    setRunDate(formatDateInput(d));
+    setRunTime(formatTimeInput(d));
+    setRunAssignee(run.assignedToId);
+    setRunEditor({ mode: "edit", runId });
+  };
+
+  const closeRunEditor = () => setRunEditor(null);
+
+  const parseRunDateTime = (): string | null => {
+    const dm = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(runDate.trim());
+    const tm = /^(\d{1,2}):(\d{2})$/.exec(runTime.trim());
+    if (!dm || !tm) return null;
+    const yr = Number(dm[1]);
+    const mo = Number(dm[2]) - 1;
+    const dy = Number(dm[3]);
+    const hr = Number(tm[1]);
+    const mn = Number(tm[2]);
+    const d = new Date(yr, mo, dy, hr, mn, 0, 0);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString();
+  };
+
+  const saveRun = () => {
+    const iso = parseRunDateTime();
+    if (!iso || !runStoreId) return;
+    if (runEditor?.mode === "edit") {
+      updateStoreRun(runEditor.runId, {
+        storeId: runStoreId,
+        scheduledFor: iso,
+        assignedToId: runAssignee,
+      });
+    } else {
+      createStoreRun({
+        storeId: runStoreId,
+        scheduledFor: iso,
+        assignedToId: runAssignee,
+      });
+    }
+    closeRunEditor();
+    if (Platform.OS !== "web")
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  const editingRun =
+    runEditor?.mode === "edit"
+      ? household.storeRuns.find((r) => r.id === runEditor.runId)
+      : null;
 
   const greeting = (() => {
     const h = new Date().getHours();
@@ -543,13 +626,34 @@ export default function HomeScreen() {
 
         {/* Store runs */}
         <View style={{ paddingHorizontal: 20, marginTop: 24 }}>
-          <SectionHeader title="Store runs" subtitle="Upcoming trips" />
+          <SectionHeader
+            title="Upcoming store runs"
+            subtitle={
+              upcomingRuns.length === 0
+                ? "Nothing scheduled yet"
+                : `${upcomingRuns.length} planned`
+            }
+            trailing={
+              canManageRuns ? (
+                <PillButton
+                  label="Plan run"
+                  icon="plus"
+                  small
+                  onPress={() => openCreateRun()}
+                />
+              ) : undefined
+            }
+          />
           <Card>
             {upcomingRuns.length === 0 ? (
               <EmptyState
                 icon="map-pin"
                 title="Nothing scheduled"
-                body="Plan a run from the Cart tab."
+                body={
+                  canManageRuns
+                    ? "Tap Plan run to schedule a trip."
+                    : "A manager hasn't planned a trip yet."
+                }
               />
             ) : (
               upcomingRuns.map((r, i) => {
@@ -558,6 +662,25 @@ export default function HomeScreen() {
                   (m) => m.id === r.assignedToId,
                 );
                 const date = new Date(r.scheduledFor);
+                const taggedCount = household.cart.filter(
+                  (ci) => ci.storeRunId === r.id && ci.status !== "purchased",
+                ).length;
+                const subtitleParts = [
+                  date.toLocaleDateString(undefined, {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  }),
+                  date.toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }),
+                ];
+                if (assigned) subtitleParts.push(assigned.name);
+                if (taggedCount > 0)
+                  subtitleParts.push(
+                    `${taggedCount} tagged item${taggedCount === 1 ? "" : "s"}`,
+                  );
                 return (
                   <View key={r.id}>
                     {i > 0 ? (
@@ -569,6 +692,9 @@ export default function HomeScreen() {
                       />
                     ) : null}
                     <RowItem
+                      onPress={
+                        canManageRuns ? () => openEditRun(r.id) : undefined
+                      }
                       leading={
                         <View
                           style={{
@@ -588,14 +714,12 @@ export default function HomeScreen() {
                         </View>
                       }
                       title={store.name}
-                      subtitle={`${date.toLocaleDateString(undefined, {
-                        weekday: "short",
-                        month: "short",
-                        day: "numeric",
-                      })}${assigned ? ` • ${assigned.name}` : ""}`}
+                      subtitle={subtitleParts.join(" • ")}
                       trailing={
                         <Badge
-                          label={r.status === "in_progress" ? "Out now" : "Planned"}
+                          label={
+                            r.status === "in_progress" ? "Out now" : "Planned"
+                          }
                           tone={r.status === "in_progress" ? "info" : "muted"}
                         />
                       }
@@ -757,6 +881,298 @@ export default function HomeScreen() {
                   setEditingBudget(false);
                 }}
                 style={{ flex: 1, justifyContent: "center" }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Store run editor */}
+      <Modal
+        visible={runEditor !== null}
+        animationType="slide"
+        transparent
+        onRequestClose={closeRunEditor}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "flex-end",
+          }}
+          onPress={closeRunEditor}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: c.background,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 20,
+              paddingBottom: insets.bottom + 20,
+              gap: 12,
+            }}
+          >
+            <View
+              style={{
+                width: 36,
+                height: 4,
+                borderRadius: 2,
+                backgroundColor: c.border,
+                alignSelf: "center",
+                marginBottom: 4,
+              }}
+            />
+            <Text
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: 20,
+                color: c.foreground,
+              }}
+            >
+              {runEditor?.mode === "edit" ? "Edit store run" : "Plan a store run"}
+            </Text>
+
+            <Text
+              style={{
+                fontFamily: "Inter_500Medium",
+                fontSize: 11,
+                color: c.mutedForeground,
+                textTransform: "uppercase",
+                letterSpacing: 0.6,
+              }}
+            >
+              Store
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {household.stores.map((s) => {
+                const active = runStoreId === s.id;
+                return (
+                  <Pressable
+                    key={s.id}
+                    onPress={() => setRunStoreId(s.id)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 999,
+                      backgroundColor: active ? s.color : c.muted,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: "Inter_600SemiBold",
+                        fontSize: 12,
+                        color: active ? "#fff" : c.foreground,
+                      }}
+                    >
+                      {s.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Date
+                </Text>
+                <TextInput
+                  value={runDate}
+                  onChangeText={setRunDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={c.mutedForeground}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={{
+                    backgroundColor: c.muted,
+                    borderRadius: 12,
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 14,
+                    color: c.foreground,
+                  }}
+                />
+              </View>
+              <View style={{ width: 110, gap: 6 }}>
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Time
+                </Text>
+                <TextInput
+                  value={runTime}
+                  onChangeText={setRunTime}
+                  placeholder="HH:MM"
+                  placeholderTextColor={c.mutedForeground}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={{
+                    backgroundColor: c.muted,
+                    borderRadius: 12,
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 14,
+                    color: c.foreground,
+                  }}
+                />
+              </View>
+            </View>
+
+            <Text
+              style={{
+                fontFamily: "Inter_500Medium",
+                fontSize: 11,
+                color: c.mutedForeground,
+                textTransform: "uppercase",
+                letterSpacing: 0.6,
+              }}
+            >
+              Assign to (optional)
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              <Pressable
+                onPress={() => setRunAssignee(undefined)}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                  backgroundColor:
+                    runAssignee === undefined ? c.foreground : c.muted,
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: "Inter_600SemiBold",
+                    fontSize: 12,
+                    color:
+                      runAssignee === undefined ? c.background : c.foreground,
+                  }}
+                >
+                  Unassigned
+                </Text>
+              </Pressable>
+              {household.members
+                .filter((m) => m.role !== "child_requester")
+                .map((m) => {
+                  const active = runAssignee === m.id;
+                  return (
+                    <Pressable
+                      key={m.id}
+                      onPress={() => setRunAssignee(m.id)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 999,
+                        backgroundColor: active ? m.avatarColor : c.muted,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontFamily: "Inter_600SemiBold",
+                          fontSize: 12,
+                          color: active ? "#fff" : c.foreground,
+                        }}
+                      >
+                        {m.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+            </View>
+
+            {editingRun ? (
+              <View style={{ gap: 8, marginTop: 4 }}>
+                <Text
+                  style={{
+                    fontFamily: "Inter_500Medium",
+                    fontSize: 11,
+                    color: c.mutedForeground,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  Status
+                </Text>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  {(
+                    [
+                      { id: "planned", label: "Planned" },
+                      { id: "in_progress", label: "In progress" },
+                      { id: "done", label: "Done" },
+                    ] as { id: "planned" | "in_progress" | "done"; label: string }[]
+                  ).map((s) => {
+                    const active = editingRun.status === s.id;
+                    return (
+                      <Pressable
+                        key={s.id}
+                        onPress={() =>
+                          updateStoreRun(editingRun.id, { status: s.id })
+                        }
+                        style={{
+                          flex: 1,
+                          paddingVertical: 10,
+                          borderRadius: 12,
+                          alignItems: "center",
+                          backgroundColor: active ? c.foreground : c.muted,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: "Inter_600SemiBold",
+                            fontSize: 12,
+                            color: active ? c.background : c.foreground,
+                          }}
+                        >
+                          {s.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+              {editingRun ? (
+                <PillButton
+                  label="Delete"
+                  variant="danger"
+                  small
+                  icon="trash-2"
+                  onPress={() => {
+                    deleteStoreRun(editingRun.id);
+                    closeRunEditor();
+                  }}
+                />
+              ) : null}
+              <View style={{ flex: 1 }} />
+              <PillButton
+                label="Cancel"
+                variant="ghost"
+                onPress={closeRunEditor}
+              />
+              <PillButton
+                label="Save"
+                icon="check"
+                onPress={saveRun}
+                disabled={parseRunDateTime() === null || !runStoreId}
               />
             </View>
           </Pressable>

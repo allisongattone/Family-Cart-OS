@@ -154,6 +154,9 @@ export type CartItem = {
   requestedById?: string;
   note?: string;
   addedAt: string;
+  // When tagged to a planned store run, completing that run automatically
+  // flips this item to "purchased".
+  storeRunId?: string;
 };
 
 export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
