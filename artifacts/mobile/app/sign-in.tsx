@@ -59,7 +59,11 @@ function isEmail(s: string): boolean {
 export default function SignInScreen() {
   const c = useColors();
   const { signIn, createHousehold, commitAuth } = useHouseholdAuth();
-  const params = useLocalSearchParams<{ code?: string; mode?: string }>();
+  const params = useLocalSearchParams<{
+    code?: string;
+    mode?: string;
+    name?: string;
+  }>();
 
   const [mode, setMode] = useState<Mode>(
     params.mode === "create" ? "create" : "join",
@@ -69,22 +73,41 @@ export default function SignInScreen() {
   const [joinCode, setJoinCode] = useState(
     typeof params.code === "string" ? params.code : "",
   );
-  const [joinName, setJoinName] = useState("");
+  const [joinName, setJoinName] = useState(
+    typeof params.name === "string" ? params.name : "",
+  );
 
   // Apply incoming deep-link params (e.g. user taps a fresh invite link
   // while the sign-in screen is already mounted). Each new distinct code
-  // overrides whatever was in the field and switches back to the Join tab.
+  // OR member name overrides whatever was in the field and switches back
+  // to the Join tab — so a follow-up link that targets a different
+  // invitee on the same household still re-prefills correctly.
   const lastAppliedCode = useRef<string | null>(
     typeof params.code === "string" ? params.code : null,
   );
+  const lastAppliedName = useRef<string | null>(
+    typeof params.name === "string" ? params.name : null,
+  );
   useEffect(() => {
-    const incoming = typeof params.code === "string" ? params.code : null;
-    if (incoming && incoming !== lastAppliedCode.current) {
-      lastAppliedCode.current = incoming;
-      setJoinCode(incoming);
-      setMode("join");
+    const incomingCode =
+      typeof params.code === "string" ? params.code : null;
+    const incomingName =
+      typeof params.name === "string" ? params.name : null;
+    const codeChanged =
+      incomingCode != null && incomingCode !== lastAppliedCode.current;
+    const nameChanged =
+      incomingName != null && incomingName !== lastAppliedName.current;
+    if (!codeChanged && !nameChanged) return;
+    if (codeChanged) {
+      lastAppliedCode.current = incomingCode;
+      setJoinCode(incomingCode!);
     }
-  }, [params.code]);
+    if (nameChanged) {
+      lastAppliedName.current = incomingName;
+      setJoinName(incomingName!);
+    }
+    setMode("join");
+  }, [params.code, params.name]);
 
   // Create-mode state
   const [householdName, setHouseholdName] = useState("");

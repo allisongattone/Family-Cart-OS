@@ -25,27 +25,65 @@ let clientPromise: Promise<{
   inboxId: string;
 } | null> | null = null;
 
-function buildJoinLink(inviteCode: string): string {
-  return `familycart://join?code=${encodeURIComponent(inviteCode)}`;
+export function buildDeepJoinLink(
+  inviteCode: string,
+  memberName?: string,
+): string {
+  const params = new URLSearchParams({ code: inviteCode });
+  if (memberName && memberName.trim()) params.set("name", memberName.trim());
+  return `familycart://join?${params.toString()}`;
+}
+
+function getPublicBaseUrl(): string | null {
+  const explicit = process.env["PUBLIC_APP_URL"]?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const replitDomains = process.env["REPLIT_DOMAINS"]?.trim();
+  if (replitDomains) {
+    const first = replitDomains.split(",")[0]?.trim();
+    if (first) return `https://${first}`;
+  }
+  const dev = process.env["REPLIT_DEV_DOMAIN"]?.trim();
+  if (dev) return `https://${dev}`;
+  return null;
+}
+
+export function buildWebJoinLink(
+  inviteCode: string,
+  memberName?: string,
+): string {
+  const base = getPublicBaseUrl();
+  const params = new URLSearchParams({ code: inviteCode });
+  if (memberName && memberName.trim()) params.set("name", memberName.trim());
+  // When no public URL is configured, fall back to the deep link directly so
+  // the email still works on devices that have the app installed.
+  if (!base) return buildDeepJoinLink(inviteCode, memberName);
+  return `${base}/api/invite?${params.toString()}`;
 }
 
 function buildBody(input: InviteEmailInput) {
   const subject = `${input.inviterName} invited you to ${input.householdName}`;
-  const joinLink = buildJoinLink(input.inviteCode);
+  const webLink = buildWebJoinLink(input.inviteCode, input.toName);
+  const deepLink = buildDeepJoinLink(input.inviteCode, input.toName);
   const text = [
     `Hi${input.toName ? ` ${input.toName}` : ""},`,
     "",
     `${input.inviterName} just set up "${input.householdName}" in Family Cart OS and added you as a member.`,
     "",
-    `Tap this link on the phone where Family Cart OS is installed to join with one tap:`,
+    `Tap this link to open the app and join with one tap${
+      input.toName ? ` as ${input.toName}` : ""
+    }:`,
     "",
-    `    ${joinLink}`,
+    `    ${webLink}`,
+    "",
+    `If you already have the app installed, you can also open it directly:`,
+    "",
+    `    ${deepLink}`,
     "",
     `If the link doesn't open, open the app, choose "Join household", and enter this invite code:`,
     "",
     `    ${input.inviteCode}`,
     "",
-    "Use the same name your inviter added for you so the app can match you to the right profile.",
+    `Use the name "${input.toName ?? "the name your inviter added for you"}" so the app can match you to the right profile.`,
     "",
     "— Family Cart OS",
   ].join("\n");
@@ -55,16 +93,23 @@ function buildBody(input: InviteEmailInput) {
       <p><strong>${escapeHtml(input.inviterName)}</strong> just set up
       <strong>${escapeHtml(input.householdName)}</strong> in Family Cart OS and added you as a member.</p>
       <p>
-        <a href="${escapeHtml(joinLink)}"
+        <a href="${escapeHtml(webLink)}"
            style="display:inline-block;background:#1e3a2a;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:999px">
-          Open Family Cart OS to join
+          Tap to join${input.toName ? ` as ${escapeHtml(input.toName)}` : ""}
         </a>
       </p>
-      <p style="color:#6b7280;font-size:13px">If the button doesn't open the app, open it manually, choose <em>Join household</em>, and enter this invite code:</p>
+      <p style="color:#6b7280;font-size:13px">
+        The link will open the app and prefill your invite code${
+          input.toName ? ` and name` : ""
+        }. If you don't have the app yet, the page will show you how to install it.
+      </p>
+      <p style="color:#6b7280;font-size:13px">Or enter this invite code manually after opening <em>Join household</em> in the app:</p>
       <p style="font-size:22px;letter-spacing:2px;font-weight:700;background:#f3f4f6;padding:12px 16px;border-radius:8px;display:inline-block">
         ${escapeHtml(input.inviteCode)}
       </p>
-      <p style="color:#6b7280;font-size:13px">Use the same name your inviter added for you so the app can match you to the right profile.</p>
+      <p style="color:#6b7280;font-size:13px">Use the name <strong>${escapeHtml(
+        input.toName ?? "the one your inviter added for you",
+      )}</strong> so the app can match you to the right profile.</p>
       <p style="color:#6b7280;font-size:13px">— Family Cart OS</p>
     </div>`;
   return { subject, text, html };

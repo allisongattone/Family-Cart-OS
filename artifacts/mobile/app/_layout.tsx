@@ -176,9 +176,18 @@ function InviteDeepLinkHandler() {
       const codeRaw = parsed.queryParams?.code;
       const code = Array.isArray(codeRaw) ? codeRaw[0] : codeRaw;
       if (typeof code !== "string" || !code.trim()) return;
+      const nameRaw = parsed.queryParams?.name;
+      const name = Array.isArray(nameRaw) ? nameRaw[0] : nameRaw;
+      const params: Record<string, string> = {
+        code: code.trim(),
+        mode: "join",
+      };
+      if (typeof name === "string" && name.trim()) {
+        params["name"] = name.trim();
+      }
       router.replace({
         pathname: "/sign-in",
-        params: { code: code.trim(), mode: "join" },
+        params,
       });
     };
 
