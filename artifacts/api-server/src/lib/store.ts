@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import { eq } from "drizzle-orm";
 
 import {
@@ -21,6 +22,30 @@ export type Session = {
   memberId: string;
   createdAt: string;
 };
+
+export type HouseholdUpdateEvent = {
+  householdId: string;
+  version: number;
+  updatedAt: string;
+};
+
+const householdEvents = new EventEmitter();
+householdEvents.setMaxListeners(0);
+
+export function onHouseholdUpdate(
+  householdId: string,
+  listener: (evt: HouseholdUpdateEvent) => void,
+): () => void {
+  const channel = `update:${householdId}`;
+  householdEvents.on(channel, listener);
+  return () => {
+    householdEvents.off(channel, listener);
+  };
+}
+
+function emitHouseholdUpdate(evt: HouseholdUpdateEvent): void {
+  householdEvents.emit(`update:${evt.householdId}`, evt);
+}
 
 function normalizeCode(code: string): string {
   return code.trim().toLowerCase();
@@ -118,7 +143,14 @@ export async function updateHousehold(
     })
     .where(eq(householdsTable.id, id))
     .returning();
-  return row ? rowToRecord(row) : null;
+  if (!row) return null;
+  const record = rowToRecord(row);
+  emitHouseholdUpdate({
+    householdId: record.id,
+    version: record.version,
+    updatedAt: record.updatedAt,
+  });
+  return record;
 }
 
 export async function createSession(input: {

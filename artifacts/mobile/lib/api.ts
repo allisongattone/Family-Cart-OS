@@ -147,6 +147,17 @@ export const api = {
     apiFetch<HouseholdResponse>(`/households/${id}`, { token, signal }),
   getVersion: (id: string, token: string, signal?: AbortSignal) =>
     apiFetch<VersionResponse>(`/households/${id}/version`, { token, signal }),
+  waitForVersion: (
+    id: string,
+    token: string,
+    since: number,
+    waitSeconds: number,
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<VersionResponse>(
+      `/households/${id}/version?since=${since}&wait=${waitSeconds}`,
+      { token, signal },
+    ),
   putHousehold: (id: string, token: string, data: unknown) =>
     apiFetch<VersionResponse>(`/households/${id}`, {
       method: "PUT",

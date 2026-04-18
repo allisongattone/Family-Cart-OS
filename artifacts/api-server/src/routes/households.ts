@@ -5,8 +5,14 @@ import {
   sendInviteEmail,
 } from "../lib/email";
 import { logger } from "../lib/logger";
-import { getHousehold, updateHousehold } from "../lib/store";
+import {
+  getHousehold,
+  onHouseholdUpdate,
+  updateHousehold,
+} from "../lib/store";
 import { requireAuth } from "../middlewares/auth";
+
+const MAX_LONG_POLL_MS = 25_000;
 
 const router: IRouter = Router();
 
@@ -55,7 +61,57 @@ router.get("/households/:id/version", async (req, res) => {
     res.status(404).json({ error: "not_found" });
     return;
   }
-  res.json({ version: record.version, updatedAt: record.updatedAt });
+
+  const sinceRaw = req.query["since"];
+  const waitRaw = req.query["wait"];
+  const since =
+    typeof sinceRaw === "string" ? Number.parseInt(sinceRaw, 10) : NaN;
+  const waitMs = (() => {
+    if (typeof waitRaw !== "string") return 0;
+    const n = Number.parseInt(waitRaw, 10);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(n * 1000, MAX_LONG_POLL_MS);
+  })();
+
+  // Fast path: caller has no version, or already behind, or no wait requested.
+  if (
+    !Number.isFinite(since) ||
+    record.version > since ||
+    waitMs === 0
+  ) {
+    res.json({ version: record.version, updatedAt: record.updatedAt });
+    return;
+  }
+
+  // Long-poll: wait for an update event or timeout.
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribe = () => {};
+
+  const finish = (version: number, updatedAt: string) => {
+    if (settled) return;
+    settled = true;
+    if (timer) clearTimeout(timer);
+    unsubscribe();
+    if (!res.writableEnded) {
+      res.json({ version, updatedAt });
+    }
+  };
+
+  unsubscribe = onHouseholdUpdate(req.params.id, (evt) => {
+    if (evt.version > since) finish(evt.version, evt.updatedAt);
+  });
+
+  timer = setTimeout(() => {
+    finish(record.version, record.updatedAt);
+  }, waitMs);
+
+  req.on("close", () => {
+    if (settled) return;
+    settled = true;
+    if (timer) clearTimeout(timer);
+    unsubscribe();
+  });
 });
 
 router.put("/households/:id", async (req, res) => {

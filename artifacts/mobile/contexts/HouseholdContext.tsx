@@ -28,7 +28,10 @@ import { api, ApiError } from "@/lib/api";
 
 const CACHE_KEY_PREFIX = "fco.household.cache.";
 const PUSH_DEBOUNCE_MS = 600;
-const POLL_INTERVAL_MS = 3000;
+// Server-side wait for the long-poll. Stays well under typical proxy timeouts.
+const LONG_POLL_WAIT_SECONDS = 25;
+// Fallback short-poll cadence if the live stream errors out.
+const FALLBACK_POLL_INTERVAL_MS = 3000;
 
 const newId = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -266,38 +269,73 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     schedulePush();
   }, [household, ready, auth, schedulePush]);
 
-  // ---- Poll for remote changes ----
+  // ---- Live subscription (long-poll) for remote changes ----
   useEffect(() => {
     if (!auth || !ready) return;
     let cancelled = false;
-    const tick = async () => {
+    const ac = new AbortController();
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const applyRemote = async () => {
       if (cancelled) return;
-      // Skip remote pulls while local edits are pending — last-write-wins
-      // means our outgoing push will be authoritative anyway.
       if (pendingPushRef.current || pushInFlightRef.current) return;
-      try {
-        const v = await api.getVersion(auth.householdId, auth.token);
-        if (cancelled) return;
-        if (v.version > versionRef.current) {
-          const res = await api.getHousehold(auth.householdId, auth.token);
-          if (cancelled) return;
-          // Double check we are still safe to apply
-          if (pendingPushRef.current || pushInFlightRef.current) return;
-          const data = res.data as Household;
-          setHousehold({ ...data, currentUserId: auth.memberId });
-          versionRef.current = res.version;
-          lastPushedJsonRef.current = JSON.stringify(data);
-          setLastSyncedAt(res.updatedAt);
+      const res = await api.getHousehold(
+        auth.householdId,
+        auth.token,
+        ac.signal,
+      );
+      if (cancelled) return;
+      if (pendingPushRef.current || pushInFlightRef.current) return;
+      const data = res.data as Household;
+      setHousehold({ ...data, currentUserId: auth.memberId });
+      versionRef.current = res.version;
+      lastPushedJsonRef.current = JSON.stringify(data);
+      setLastSyncedAt(res.updatedAt);
+    };
+
+    const loop = async () => {
+      while (!cancelled) {
+        // Skip remote pulls while local edits are pending — last-write-wins
+        // means our outgoing push will be authoritative anyway. Wait briefly
+        // and re-check.
+        if (pendingPushRef.current || pushInFlightRef.current) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
         }
-        setSyncState("idle");
-      } catch {
-        setSyncState("offline");
+        try {
+          const v = await api.waitForVersion(
+            auth.householdId,
+            auth.token,
+            versionRef.current,
+            LONG_POLL_WAIT_SECONDS,
+            ac.signal,
+          );
+          if (cancelled) return;
+          if (v.version > versionRef.current) {
+            await applyRemote();
+          }
+          setSyncState("idle");
+        } catch (err) {
+          if (cancelled || ac.signal.aborted) return;
+          setSyncState("offline");
+          // Fallback: brief delay before reconnecting so we don't spin if
+          // the stream is unavailable.
+          await new Promise<void>((resolve) => {
+            fallbackTimer = setTimeout(() => {
+              fallbackTimer = null;
+              resolve();
+            }, FALLBACK_POLL_INTERVAL_MS);
+          });
+        }
       }
     };
-    const id = setInterval(tick, POLL_INTERVAL_MS);
+
+    void loop();
+
     return () => {
       cancelled = true;
-      clearInterval(id);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      ac.abort();
     };
   }, [auth?.householdId, auth?.token, auth?.memberId, ready]);
 
