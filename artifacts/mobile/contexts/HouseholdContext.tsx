@@ -40,6 +40,21 @@ const newId = (prefix: string) =>
 
 type SyncState = "idle" | "syncing" | "offline" | "error";
 
+export type RemoteNotice = {
+  id: string;
+  at: number;
+  actorId: string;
+  actorName: string;
+  summary: string;
+};
+
+// How long a remote-change toast stays on screen before auto-dismissing.
+const NOTICE_TTL_MS = 6000;
+// How long a list row stays visually highlighted after a remote change.
+const HIGHLIGHT_TTL_MS = 4500;
+// Cap on how many notices we keep stacked at once.
+const MAX_NOTICES = 4;
+
 type Ctx = {
   household: Household;
   ready: boolean;
@@ -50,6 +65,12 @@ type Ctx = {
   // sync
   syncState: SyncState;
   lastSyncedAt: string | null;
+
+  // remote-change awareness
+  remoteNotices: RemoteNotice[];
+  dismissNotice: (id: string) => void;
+  clearNotices: () => void;
+  isRecentlyChanged: (id: string) => boolean;
 
   // permissions
   canDo: (cap: Capability) => boolean;
@@ -119,6 +140,10 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   const [ready, setReady] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>("idle");
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [remoteNotices, setRemoteNotices] = useState<RemoteNotice[]>([]);
+  const [recentRemoteIds, setRecentRemoteIds] = useState<Record<string, number>>(
+    {},
+  );
 
   const cacheKey = auth ? `${CACHE_KEY_PREFIX}${auth.householdId}` : null;
 
@@ -143,6 +168,128 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pushInFlightRef = useRef(false);
   const pushAgainRef = useRef(false);
+
+  // ---- Remote-change diffing: surface notices and row highlights ----
+  // Compare the snapshot we *had* (prev) with the *new* server-side document
+  // (next), and emit toasts + highlight ids for anything that wasn't done by
+  // the local user. Both arguments must be data the server has acknowledged
+  // (so prev should be `lastPushedDataRef.current` or the just-sent snapshot,
+  // not a half-edited local state).
+  const REMOTE_DIFF_FIELDS = [
+    "cart",
+    "pantry",
+    "approvals",
+    "tasks",
+    "plan",
+    "storeRuns",
+  ] as const;
+
+  const noteRemoteChanges = useCallback(
+    (prev: Household | null, next: Household, viewerId: string) => {
+      if (!prev) return;
+
+      // Notice text comes from the server's activity log. We treat any
+      // activity entry that's new since `prev` and authored by someone else
+      // as a remote-change toast.
+      const prevActIds = new Set(prev.activity.map((a) => a.id));
+      const newActs = next.activity.filter(
+        (a) => !prevActIds.has(a.id) && a.actorId !== viewerId,
+      );
+      if (newActs.length > 0) {
+        const memberById = new Map(next.members.map((m) => [m.id, m]));
+        const now = Date.now();
+        const additions: RemoteNotice[] = newActs
+          // Activity is stored newest-first; flip so the freshest ends up
+          // on top of the stack after we prepend below.
+          .slice()
+          .reverse()
+          .map((a) => {
+            const member = memberById.get(a.actorId);
+            const name = member?.name ?? "A teammate";
+            // Server summaries are written from the actor's perspective
+            // ("Added eggs to cart"). Lowercase the first letter so it
+            // reads naturally after the actor's name.
+            const tail =
+              a.summary.charAt(0).toLowerCase() + a.summary.slice(1);
+            return {
+              id: a.id,
+              at: now,
+              actorId: a.actorId,
+              actorName: name,
+              summary: `${name} ${tail}`,
+            };
+          });
+        setRemoteNotices((curr) => {
+          const existingIds = new Set(curr.map((n) => n.id));
+          const fresh = additions.filter((n) => !existingIds.has(n.id));
+          if (fresh.length === 0) return curr;
+          return [...fresh, ...curr].slice(0, MAX_NOTICES);
+        });
+      }
+
+      // Highlights: every id whose serialized contents differ between prev
+      // and next gets a transient marker. Keyed by item id so list rows
+      // can react regardless of which collection they live in.
+      const changed: Record<string, number> = {};
+      const now = Date.now();
+      for (const f of REMOTE_DIFF_FIELDS) {
+        const before = (prev as unknown as Record<string, { id: string }[]>)[f];
+        const after = (next as unknown as Record<string, { id: string }[]>)[f];
+        if (!Array.isArray(before) || !Array.isArray(after)) continue;
+        const beforeMap = new Map(
+          before.map((x) => [x.id, JSON.stringify(x)] as const),
+        );
+        for (const item of after) {
+          const a = JSON.stringify(item);
+          const b = beforeMap.get(item.id);
+          if (b !== a) changed[item.id] = now;
+        }
+      }
+      if (Object.keys(changed).length > 0) {
+        setRecentRemoteIds((curr) => ({ ...curr, ...changed }));
+      }
+    },
+    [],
+  );
+
+  const dismissNotice = useCallback((id: string) => {
+    setRemoteNotices((curr) => curr.filter((n) => n.id !== id));
+  }, []);
+
+  const clearNotices = useCallback(() => {
+    setRemoteNotices([]);
+  }, []);
+
+  const isRecentlyChanged = useCallback(
+    (id: string) => {
+      const t = recentRemoteIds[id];
+      return t != null && Date.now() - t < HIGHLIGHT_TTL_MS;
+    },
+    [recentRemoteIds],
+  );
+
+  // Periodic prune: drop expired notices/highlights so they fade out even
+  // if no further state changes arrive.
+  useEffect(() => {
+    if (remoteNotices.length === 0 && Object.keys(recentRemoteIds).length === 0)
+      return;
+    const t = setInterval(() => {
+      const now = Date.now();
+      setRemoteNotices((curr) =>
+        curr.filter((n) => now - n.at < NOTICE_TTL_MS),
+      );
+      setRecentRemoteIds((curr) => {
+        let mutated = false;
+        const next: Record<string, number> = {};
+        for (const [k, v] of Object.entries(curr)) {
+          if (now - v < HIGHLIGHT_TTL_MS) next[k] = v;
+          else mutated = true;
+        }
+        return mutated ? next : curr;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [remoteNotices.length, recentRemoteIds]);
 
   // ---- Hydration: load cache, then fetch from server ----
   useEffect(() => {
@@ -249,6 +396,9 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       // for the next push and, when safe, fold any concurrent remote edits
       // back into local state so the UI reflects them immediately.
       const merged = (res.data as Household | undefined) ?? snapshot;
+      // Diff what we sent against what came back to surface anything other
+      // devices contributed during the round-trip.
+      noteRemoteChanges(snapshot, merged, auth.memberId);
       lastPushedDataRef.current = merged;
       lastPushedJsonRef.current = JSON.stringify(merged);
       const mergedJson = JSON.stringify(merged);
@@ -329,6 +479,9 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       if (cancelled) return;
       if (pendingPushRef.current || pushInFlightRef.current) return;
       const data = res.data as Household;
+      // Diff against the last server-acknowledged document we held so we
+      // notice exactly what teammates changed since we last synced.
+      noteRemoteChanges(lastPushedDataRef.current, data, auth.memberId);
       setHousehold({ ...data, currentUserId: auth.memberId });
       versionRef.current = res.version;
       lastPushedJsonRef.current = JSON.stringify(data);
@@ -463,6 +616,10 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
       ? { ...fresh, currentUserId: auth.memberId }
       : fresh;
     setHousehold(next);
+    // The reset is a local action — discard any stale remote-change banners
+    // and highlights so the UI starts from a clean state.
+    setRemoteNotices([]);
+    setRecentRemoteIds({});
     // Force-push the reset state to the server. Clearing the base means the
     // server will replace whatever it has rather than three-way-merging the
     // demo seed with the existing household.
@@ -1291,6 +1448,10 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     resetDemo,
     syncState,
     lastSyncedAt,
+    remoteNotices,
+    dismissNotice,
+    clearNotices,
+    isRecentlyChanged,
     canDo,
     setBudget,
     upsertPantryItem,

@@ -58,6 +58,7 @@ export default function PantryScreen() {
     archivePantryItem,
     unarchivePantryItem,
     canDo,
+    isRecentlyChanged,
   } = useHousehold();
   const canEditPantry = canDo("edit_pantry");
 
@@ -269,6 +270,7 @@ export default function PantryScreen() {
                         86400000,
                     )
                   : null;
+                const highlighted = isRecentlyChanged(item.id);
                 return (
                   <Pressable
                     key={item.id}
@@ -276,7 +278,16 @@ export default function PantryScreen() {
                     onLongPress={() => router.push(`/pantry-item/${item.id}`)}
                     style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
                   >
-                    <Card>
+                    <Card
+                      style={
+                        highlighted
+                          ? {
+                              backgroundColor: "#fff6e8",
+                              borderColor: "#f0d9a8",
+                            }
+                          : undefined
+                      }
+                    >
                       <View
                         style={{
                           flexDirection: "row",

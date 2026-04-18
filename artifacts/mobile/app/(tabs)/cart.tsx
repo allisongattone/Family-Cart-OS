@@ -52,6 +52,7 @@ export default function CartScreen() {
     syncCartFromPantryAndPlan,
     linkCartItemToRun,
     canDo,
+    isRecentlyChanged,
   } = useHousehold();
   const canEditCart = canDo("edit_cart");
   const [tagging, setTagging] = useState<CartItem | null>(null);
@@ -346,8 +347,22 @@ export default function CartScreen() {
                     </Text>
                   </View>
                   <Card>
-                    {items.map((item, i) => (
-                      <View key={item.id}>
+                    {items.map((item, i) => {
+                      const highlighted = isRecentlyChanged(item.id);
+                      return (
+                      <View
+                        key={item.id}
+                        style={
+                          highlighted
+                            ? {
+                                backgroundColor: "#fff6e8",
+                                borderRadius: 10,
+                                marginHorizontal: -4,
+                                paddingHorizontal: 4,
+                              }
+                            : undefined
+                        }
+                      >
                         {i > 0 ? (
                           <View
                             style={{
@@ -516,7 +531,8 @@ export default function CartScreen() {
                           </View>
                         </View>
                       </View>
-                    ))}
+                      );
+                    })}
                   </Card>
                 </View>
               );

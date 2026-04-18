@@ -18,6 +18,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { RemoteChangeToasts } from "@/components/RemoteChangeToasts";
 import {
   HouseholdAuthProvider,
   useHouseholdAuth,
@@ -226,6 +227,7 @@ export default function RootLayout() {
                       <HouseholdAuthGate>
                         <InviteDeepLinkHandler />
                         <RootStack />
+                        <RemoteChangeToasts />
                       </HouseholdAuthGate>
                     </HouseholdProvider>
                   </HouseholdAuthProvider>

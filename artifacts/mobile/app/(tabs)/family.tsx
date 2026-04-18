@@ -93,6 +93,7 @@ export default function FamilyScreen() {
     resetDemo,
     syncState,
     lastSyncedAt,
+    isRecentlyChanged,
   } = useHousehold();
   const { auth, signOut } = useHouseholdAuth();
 
@@ -767,8 +768,19 @@ export default function FamilyScreen() {
               <View style={{ gap: 10 }}>
                 {pendingApprovals.map((a) => {
                   const requester = memberById[a.requestedById];
+                  const highlighted = isRecentlyChanged(a.id);
                   return (
-                    <Card key={a.id}>
+                    <Card
+                      key={a.id}
+                      style={
+                        highlighted
+                          ? {
+                              backgroundColor: "#fff6e8",
+                              borderColor: "#f0d9a8",
+                            }
+                          : undefined
+                      }
+                    >
                       <View
                         style={{
                           flexDirection: "row",
@@ -934,8 +946,21 @@ export default function FamilyScreen() {
                 {decidedApprovals.map((a, i) => {
                   const requester = memberById[a.requestedById];
                   const decider = a.decidedById ? memberById[a.decidedById] : undefined;
+                  const highlighted = isRecentlyChanged(a.id);
                   return (
-                    <View key={a.id}>
+                    <View
+                      key={a.id}
+                      style={
+                        highlighted
+                          ? {
+                              backgroundColor: "#fff6e8",
+                              borderRadius: 10,
+                              marginHorizontal: -4,
+                              paddingHorizontal: 4,
+                            }
+                          : undefined
+                      }
+                    >
                       {i > 0 ? (
                         <View
                           style={{
