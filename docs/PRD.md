@@ -1,292 +1,404 @@
-# Family Cart OS — Product Requirements Document
+# Family Cart OS
+## Product Requirements Document
+
+**Version:** 1.0  
+**Last updated:** 2026-04-18  
+**Status:** Living document  
+**Owner:** Product  
+**Document type:** Linear-style product specification
+
+> **Canonical source of truth**
+> This PRD is the canonical description of Family Cart OS. It must be updated whenever a task is merged, a feature ships, a flow changes, or any system behavior materially changes.
+>
+> Before editing this file, read the full maintenance protocol at the end of this document.
 
 ---
-Version: 1.0
-Last updated: 2026-04-18
-Status: Living
-Owner: Product (you)
-Format: Linear-style project spec, kept as a living document.
----
 
-> **Maintenance protocol (read first if you're an agent updating this file).**
-> This PRD is the canonical product description for Family Cart OS. It must be
-> updated **every time a project task is merged** (or any feature/flow ships).
-> The full update protocol lives at the bottom of this file under
-> "Maintenance protocol for future updates" — read it before editing.
+## 1. Product summary
+
+Family Cart OS is a household operating system for shared food, errands, and home logistics.
+
+Most existing tools are built for one person pretending collaboration will somehow sort itself out. They do not model real household behavior: shared pantry state, delegated shopping, role-based permissions, approval flows, or multi-person coordination across devices.
+
+Family Cart OS solves that. It gives one household a shared, real-time system for pantry tracking, meal planning, shopping lists, store runs, and household requests, with roles that match how families actually work.
 
 ---
 
-## 1. Problem
+## 2. Problem
 
-Households run on shared logistics — what's in the pantry, what to cook,
-what to buy, who's running which errand — but every existing tool optimises
-for one person. Shared notes apps lose context, paper lists don't sync,
-and grocery apps assume a single shopper. Families end up double-buying,
-forgetting staples, arguing about whose turn it is, and asking "did anyone
-take chicken out of the freezer?" five times a week.
+Households constantly manage shared logistics:
 
-Family Cart OS is the shared operating system for a household's food and
-errands. One household, every phone, real-time pantry / meal plan / cart /
-errand list, with permissions that fit how families actually divide labour
-(one or two managing adults, other adults helping, teens with light access,
-kids who can request but not commit).
+- what is in the pantry
+- what needs to be restocked
+- what meals are planned
+- who is shopping
+- who is allowed to approve purchases
+- who can request but not commit changes
 
-## 2. Audience
+Current solutions fail in predictable ways:
 
-- **Primary**: Multi-adult households (couples, roommate-style families,
-  multi-generational homes) where 1–2 adults coordinate the household and
-  others contribute.
-- **Secondary**: Single managers who want pantry/meal/budget tracking and
-  plan to add family members later.
-- **Tertiary**: Teens and kids inside the same household who need to request
-  items or check what's planned without being able to overspend.
+- **Shared notes apps** are unstructured and easy to overwrite
+- **Paper lists** do not sync and disappear
+- **Basic grocery apps** assume a single shopper and a flat permissions model
+- **Group chats** turn one person into the household bottleneck
 
-## 3. Goals & non-goals
+The result is friction: duplicate purchases, missed staples, stale plans, unclear responsibility, and repeated coordination overhead.
 
-### Goals
-1. One household, multiple devices, no lost edits.
-2. Roles map to real family dynamics: Owner, Co-admin, Adult, Teen, Child.
-3. Realtime-feeling sync across phones (≤1 s for committed changes).
-4. Real onboarding — no demo data leaking into freshly created households.
-5. Owners stay in control of access (invite, transfer, demote, remove).
+---
 
-### Non-goals
-- A general-purpose group todo app.
-- A grocery-store integration / online ordering layer (out of scope today;
-  the cart is a shopping list with cost estimates, not a checkout).
-- Recipe content library / nutrition tracking beyond simple meal tags.
-- Calendar/scheduling for non-household events.
-- Multi-household switching for one user (one household per session).
+## 3. Target audience
 
-## 4. Alternatives & competitive landscape
+### Primary
+Multi-adult households, including couples, roommates, multi-generational homes, and mixed-responsibility families where one or two adults coordinate and others contribute.
 
-| Alternative                                | How users solve this today              | Key weakness we exploit                                                |
-| ------------------------------------------ | --------------------------------------- | ---------------------------------------------------------------------- |
-| Shared notes apps (Apple Notes, Keep)      | Free-text shared list                   | No structure, no roles, edits clobber each other, no pantry/meal model |
-| AnyList / Out of Milk / OurGroceries       | Shared grocery list with categories     | List-only — no pantry stock, no meal plan, no roles, no household concept |
-| Cozi / FamilyWall                          | Family planner with calendar + list     | Calendar-first; weak pantry tracking; no per-record realtime merge     |
-| Paper list on the fridge                   | Whoever sees it adds to it              | Off-site shoppers can't see it; no cost rollup; lost when discarded    |
-| "Just text the manager"                    | Requests routed verbally or in chat     | Manager becomes the bottleneck; nothing is recorded                    |
+### Secondary
+Single-household managers who want pantry, cart, meal, and budget control now, with the option to add other members later.
 
-## 5. Tech stack snapshot
+### Tertiary
+Teens and children in the same household who need visibility and lightweight participation without unrestricted spending or editing power.
 
-- **Monorepo**: pnpm workspaces, TypeScript 5.9, Node 24.
-- **Mobile app** (`artifacts/mobile`): Expo / React Native, Expo Router, Inter
-  fonts, AsyncStorage as offline cache, Replit Auth as the device-level gate.
-- **API** (`artifacts/api-server`): Express 5, Drizzle ORM, Postgres,
-  Zod (`zod/v4`), pino logging, esbuild bundle.
-- **Mockup sandbox** (`artifacts/mockup-sandbox`): Vite-based design surface
-  for canvas previews.
-- **Shared libs**: `lib/db` (Drizzle schema), `lib/api-spec` (OpenAPI →
-  Orval-generated client).
-- **Email**: AgentMail integration for invite delivery
-  (`SENDGRID_API_KEY` / `RESEND_API_KEY` also accepted as alternates).
+---
 
-## 6. Roles & permissions model
+## 4. Goals
 
-User-facing roles in the app, with the internal role each maps to:
+1. **Shared household state across devices**  
+   One household, multiple phones, no lost edits.
 
-| User-facing label | Internal role      | Defaults                                                            |
-| ----------------- | ------------------ | ------------------------------------------------------------------- |
-| Owner             | `manager`          | Everything, including budget, members, role transfer                |
-| Co-admin          | `co_manager`       | Everything except removing the Owner / transferring ownership       |
-| Adult             | `adult_helper`     | Submit requests + vote; pantry/cart/plan edits only if Owner grants |
-| Teen              | `limited_member`   | Submit requests + vote                                              |
-| Child             | `child_requester`  | Submit requests only (no votes, no edits)                           |
+2. **Role-based access that reflects real family dynamics**  
+   Support Owner, Co-admin, Adult, Teen, and Child behavior cleanly.
 
-Hard rules:
-- The **first creator of a household is always Owner** and that field is not
-  editable in setup. Ownership can be transferred later.
-- **Members under 13 are forced to Child** at create time and the role
-  selector is disabled with an explanation.
-- **Exactly one Owner per household.** The server rejects PUTs that violate
-  the single-Owner invariant.
-- Owners can grant per-member extra capabilities on top of their role
-  (e.g. promoting an Adult to also approve requests).
+3. **Fast sync**  
+   Committed updates should feel real time, with a target of 1 second or less on healthy connections.
 
-## 7. Feature areas
+4. **Real onboarding**  
+   New households must start with real user data, not fake seed content.
 
-Each feature area below has its own job stories, acceptance criteria, and
-status. Status uses: `Shipped` · `In flight` · `Planned` · `Idea`.
+5. **Owner control**  
+   Owners must be able to invite, remove, promote, demote, and transfer control safely.
 
-### 7.1 Real household creation — `Shipped`
+---
 
-**Job stories**
-- When I'm setting up the app for my family, I want to enter our real names
-  and household name (not pick from a fake demo roster), so the app feels
-  like ours from day one.
-- When I add other family members at setup, I want to capture name, age,
-  role/access, and an optional email so I can invite them now or later.
+## 5. Non-goals
 
-**Acceptance**
-- Create-household form has, in order: household name → your name → role
-  badge fixed to "Owner of household" → numeric "How many members live
-  here?" (incl. creator) → "Invite others now?" toggle.
-- Per additional member: name, age, role/access (Co-admin / Adult / Teen),
-  invite-now (with email) or invite-later. Age < 13 locks role to Child.
-- Submission creates a real household with one Owner record, planned member
-  records, and pending invite records.
-- Owner sees the server-generated invite code on the success screen with a
-  copy button; the code is independent from the household name.
-- No demo seed data (Diana / Troy / Marcus / Riley / Aiden) appears in
-  freshly created households.
+Family Cart OS is **not** intended to be:
 
-### 7.2 Household persistence in Postgres — `Shipped`
+- a general-purpose group to-do app
+- a grocery ordering or store checkout platform
+- a recipe content marketplace
+- a nutrition tracking product beyond lightweight meal tags
+- a general event calendar for non-household scheduling
+- a multi-household switching product within one active session
 
-**Acceptance**
-- Households and sessions persist in Postgres via Drizzle (`households`
-  and `household_sessions` tables).
-- Data survives api-server restarts and redeploys.
-- Unique-code conflicts surface as a clean `household_exists` error.
+---
 
-### 7.3 Realtime sync (long-poll) — `Shipped`
+## 6. Competitive landscape
 
-**Acceptance**
-- `GET /households/:id/version?since=<n>&wait=<s>` long-polls (≤ 25 s) and
-  returns as soon as a newer version is committed.
-- Mobile `HouseholdContext` runs a continuous long-poll loop and pulls the
-  full snapshot whenever a newer version arrives. Network failure falls
-  back to a 3 s retry.
-- End-to-end committed change → other-device update target ≤ 1 s on a
-  healthy connection.
+| Alternative | Current user behavior | Weakness Family Cart OS exploits |
+| --- | --- | --- |
+| Shared notes apps (Apple Notes, Google Keep) | Free-text shared lists | No structure, no roles, no pantry model, high edit collision risk |
+| AnyList / Out of Milk / OurGroceries | Shared grocery checklists | List-only model, weak household permissions, no pantry or meal planning layer |
+| Cozi / FamilyWall | Family planner with list features | Calendar-first, weaker pantry state, limited record-level collaboration |
+| Paper list on the fridge | Add items when noticed | No off-site visibility, no sync, no cost tracking, easy to lose |
+| Group chat or text thread | Requests routed through one person | Manager bottleneck, poor memory, no durable system state |
 
-### 7.4 Per-record three-way merge — `Shipped`
+---
 
-**Acceptance**
-- Every client PUT sends `{ data, base }`. Server three-way merges id-keyed
-  collections (members, stores, pantry, cart, meals, plan, storeRuns,
-  tasks, approvals) inside a single Drizzle transaction.
-- Two phones editing **different** records both keep their edits.
-- Two phones editing the **same** record resolve to the last writer
-  deterministically.
-- Activity log unions by id and is capped at 200 entries, newest first.
-- The PUT response includes the merged document so the client can rebase
-  in-flight edits.
+## 7. Tech stack snapshot
 
-### 7.5 Owner / Co-admin management — `Shipped`
+- **Monorepo:** pnpm workspaces, TypeScript 5.9, Node 24
+- **Mobile app (`artifacts/mobile`):**
+  - Expo
+  - React Native
+  - Expo Router
+  - Inter fonts
+  - AsyncStorage for offline read cache
+  - Replit Auth as the device-level gate
+- **API (`artifacts/api-server`):**
+  - Express 5
+  - Drizzle ORM
+  - Postgres
+  - Zod (`zod/v4`)
+  - pino logging
+  - esbuild bundling
+- **Mockup sandbox (`artifacts/mockup-sandbox`):**
+  - Vite-based preview surface
+- **Shared libraries:**
+  - `lib/db` for Drizzle schema
+  - `lib/api-spec` for OpenAPI to Orval-generated client
+- **Email delivery:**
+  - AgentMail
+  - `SENDGRID_API_KEY` and `RESEND_API_KEY` supported as alternate providers
 
-**Acceptance**
-- Family screen shows an "Owner controls" section visible only to the
-  current Owner.
-- Owner can promote/demote any adult to Co-admin (single tap toggle).
-- Owner can transfer ownership to another adult; confirmation modal
-  explains: target becomes Owner, current Owner becomes Co-admin.
-- Edit-member modal hides the Manager option from the role picker and
-  locks the Owner's role.
-- An activity entry of kind `role_change` is written for each transfer.
+---
 
-### 7.6 Invite delivery (AgentMail) — `Shipped`
+## 8. Roles and permissions
 
-**Acceptance**
-- Members marked "invite now" with a valid email get a real invite email
-  with the household name, inviter's name, and the invite code.
-- `inviteSentAt` and `inviteLastError` are written back onto the member.
-- Family screen shows a per-member badge: "Invite sent" / "Pending" /
-  "Invite failed".
-- Owners and Co-admins see a "Resend invite email" button per member.
-- Resend re-runs the same delivery and updates timestamps/error.
+### Role mapping
 
-### 7.7 Deep-link invite emails — `In flight`
+| User-facing role | Internal role | Default capabilities |
+| --- | --- | --- |
+| Owner | `manager` | Full control, including budget, members, permissions, and ownership transfer |
+| Co-admin | `co_manager` | Full household management except removing or replacing the Owner |
+| Adult | `adult_helper` | Submit requests and vote; pantry, cart, and plan edits only when granted |
+| Teen | `limited_member` | Submit requests and vote |
+| Child | `child_requester` | Submit requests only |
 
-**Job story**
-- When I receive a Family Cart OS invite email, I want to tap one button
-  and land in the join screen with the code prefilled, so I don't have to
-  copy-paste anything.
+### Hard rules
 
-**Acceptance (in progress)**
-- Invite emails contain a Universal/App Link that opens the mobile app.
-- Cold-launching the app from the link routes straight to the join
-  screen with the invite code prefilled.
-- Web fallback shows the code in plain text for users without the app.
+- The **first creator of a household is always the Owner**
+- The Owner role is **not editable during setup**
+- Members under age 13 are **forced to Child**
+- Age-based Child assignment disables the role selector and explains why
+- Each household must have **exactly one Owner**
+- The server rejects any mutation that violates the single-Owner invariant
+- Owners may grant additional per-member capabilities beyond the base role
 
-### 7.8 Pantry, cart, meal plan, store runs — `Shipped` (existing)
+---
 
-**Job stories**
-- When I'm pulling something out of the freezer, I want to mark it low so
-  the family knows to restock without me texting anyone.
-- When I'm planning the week, I want auto-generated meals from what we
-  already have, so dinners stop being a daily emergency.
-- When I'm at the store, I want one screen showing what to buy here vs.
-  another store, with running cost.
+## 9. Feature areas
 
-**Acceptance (existing behaviour, retained)**
-- Pantry items track stock, capacity, low threshold, recurring/staple,
-  preferred store, expiry, restock log.
-- Cart items have priority (must / nice / later), status (pending /
-  approved / purchased), source (manual / plan / staple / request),
-  store, and estimated price.
-- Meal plan generator (`data/planner.ts`) builds a 7-day plan from the
-  meal library, respecting per-member dietary tags and pantry availability.
-- Store runs are scheduled per store with assignee + status.
-- All collections sync via the per-record merge from §7.4.
+Feature status values:
 
-### 7.9 Approvals & requests — `Shipped` (existing)
+- `Shipped`
+- `In flight`
+- `Planned`
+- `Idea`
+- `Removed`
 
-**Acceptance (existing behaviour, retained)**
-- Children/teens can submit requests for cart items.
-- Owners and Co-admins (or Adults granted `approve_requests`) can
-  approve/deny with an optional note.
-- Approvals carry a vote log so families can see who supported what.
-- Approval/denial writes an activity entry.
+---
 
-### 7.10 Budget editor & store-trip planner — `Planned` (Task #13)
+### 9.1 Real household creation — `Shipped`
 
-**Job story**
-- When I'm planning the week's spend, I want to set/edit the household
-  budget and see how the cart maps to specific store trips so I can keep
-  totals under target.
+#### Job stories
+- As a household creator, I want to enter my real household name and member names so the app reflects my actual family from day one.
+- As an Owner, I want to define household members during setup, including age, role, and optional email, so I can invite people immediately or later.
 
-### 7.11 "Heads up" notifications — `Planned` (Task #14)
+#### Acceptance criteria
+- Create-household flow includes:
+  1. household name
+  2. creator name
+  3. fixed role badge showing **Owner of household**
+  4. numeric field for **How many members live here?**
+  5. **Invite others now?** toggle
+- Each additional member supports:
+  - name
+  - age
+  - role/access (Co-admin, Adult, Teen)
+  - invite now with email or invite later
+- Members under 13 are automatically set to Child
+- Submission creates:
+  - one real household
+  - one Owner member record
+  - planned member records
+  - pending invite records
+- Success screen shows a server-generated invite code with copy action
+- Invite code is independent from household name
+- No demo seed data appears in newly created households
 
-**Job story**
-- When another family member changes the plan or the cart while I'm
-  using the app, I want a small, non-intrusive heads-up so I don't miss
-  the change.
+---
 
-### 7.12 Two-phone collaboration test — `Planned` (Task #15)
+### 9.2 Household persistence in Postgres — `Shipped`
 
-Automated end-to-end test that two simulated phones editing concurrently
-never lose data, codifying the §7.4 invariants.
+#### Acceptance criteria
+- Household and session data persist in Postgres through Drizzle
+- Core persistence uses `households` and `household_sessions`
+- Data survives API restarts and redeploys
+- Unique invite code conflicts return a clean `household_exists` error
 
-### 7.13 Owner self-removal / sign-out warning — `Planned` (Task #16)
+---
 
-Block (or warn) the only Owner from removing themselves or signing out
-without first transferring ownership.
+### 9.3 Realtime sync via long-poll — `Shipped`
 
-### 7.14 Live demotion message — `Planned` (Task #17)
+#### Acceptance criteria
+- `GET /households/:id/version?since=<n>&wait=<s>` long-polls for up to 25 seconds
+- Endpoint returns immediately when a newer version is committed
+- Mobile `HouseholdContext` maintains a continuous long-poll loop
+- On version change, client fetches a full updated snapshot
+- Network failures fall back to a 3-second retry
+- Target latency for committed change to cross-device update is 1 second or less on healthy connections
 
-When a member's role is changed live (e.g. demoted from Co-admin), show
-a clear message on their device explaining what changed and what they
-can no longer do.
+---
 
-### 7.15 One-tap join from email — `Planned` (Task #18)
+### 9.4 Per-record three-way merge — `Shipped`
 
-Companion to §7.7: invitee taps the email link and the join is completed
-without re-typing the invite code.
+#### Acceptance criteria
+- Every client `PUT` includes `{ data, base }`
+- Server performs three-way merge on ID-keyed collections inside a single Drizzle transaction
+- Supported merged collections include:
+  - members
+  - stores
+  - pantry
+  - cart
+  - meals
+  - plan
+  - storeRuns
+  - tasks
+  - approvals
+- Concurrent edits to different records both persist
+- Concurrent edits to the same record resolve deterministically to last writer
+- Activity log merges by ID and is capped at 200 entries, newest first
+- `PUT` response returns the merged document so the client can rebase in-flight edits
 
-### 7.16 Re-invite flow — `Planned` (Task #19)
+---
 
-Owner can send a fresh invite (new email, same pending member) if the
-first one was missed or expired.
+### 9.5 Owner and Co-admin management — `Shipped`
 
-## 8. Architecture summary
+#### Acceptance criteria
+- Family screen includes an **Owner controls** section visible only to the current Owner
+- Owner can promote or demote eligible adults to Co-admin
+- Owner can transfer ownership to another adult
+- Transfer flow explains:
+  - target becomes Owner
+  - current Owner becomes Co-admin
+- Edit-member modal hides Manager from the general role picker
+- Owner role is locked in member edit UI
+- Every transfer writes an activity entry of type `role_change`
 
-```
+---
+
+### 9.6 Invite delivery — `Shipped`
+
+#### Acceptance criteria
+- Members marked **invite now** with valid emails receive real invite emails
+- Invite email includes:
+  - household name
+  - inviter name
+  - invite code
+- Delivery state writes back to the member record:
+  - `inviteSentAt`
+  - `inviteLastError`
+- Family screen displays per-member invite state:
+  - Invite sent
+  - Pending
+  - Invite failed
+- Owners and Co-admins can resend invite emails
+- Resend updates delivery timestamps and error state
+
+---
+
+### 9.7 Deep-link invite emails — `In flight`
+
+#### Job story
+- As an invited member, I want to tap a link in the invite email and land directly in the join flow with the code prefilled.
+
+#### Acceptance criteria
+- Invite emails contain a Universal Link or App Link
+- Cold launch from invite link opens the app directly to the join screen
+- Invite code is prefilled automatically
+- Web fallback displays the invite code in plain text for users without the app
+
+---
+
+### 9.8 Pantry, cart, meal plan, and store runs — `Shipped`
+
+#### Job stories
+- As a household member, I want to mark pantry items low when I notice them so restocking becomes visible immediately.
+- As a planner, I want meal suggestions based on available ingredients and dietary constraints.
+- As a shopper, I want store-specific shopping views with cost rollups.
+
+#### Acceptance criteria
+- Pantry items support:
+  - stock
+  - capacity
+  - low threshold
+  - recurring or staple state
+  - preferred store
+  - expiry
+  - restock log
+- Cart items support:
+  - priority (`must`, `nice`, `later`)
+  - status (`pending`, `approved`, `purchased`)
+  - source (`manual`, `plan`, `staple`, `request`)
+  - store
+  - estimated price
+- Meal plan generator in `data/planner.ts` creates a 7-day plan using:
+  - meal library
+  - pantry availability
+  - per-member dietary tags
+- Store runs support store assignment, assignee, and status
+- All collections sync through the per-record merge system
+
+---
+
+### 9.9 Approvals and requests — `Shipped`
+
+#### Acceptance criteria
+- Children and teens can submit cart item requests
+- Owners and Co-admins can approve or deny requests
+- Adults with `approve_requests` capability can also approve or deny
+- Approval actions support an optional note
+- Approval objects include a vote log
+- Approval and denial actions write activity entries
+
+---
+
+### 9.10 Budget editor and store-trip planner — `Planned` (Task #13)
+
+#### Job story
+- As a household manager, I want to edit the budget and map cart items to store trips so I can keep spending within target.
+
+---
+
+### 9.11 Heads-up notifications — `Planned` (Task #14)
+
+#### Job story
+- As an active user, I want lightweight in-app change notifications when another household member updates the plan or cart while I am using the app.
+
+---
+
+### 9.12 Two-phone collaboration test — `Planned` (Task #15)
+
+#### Scope
+Automated end-to-end validation that two simulated devices can edit concurrently without losing data, codifying the merge guarantees defined in section 9.4.
+
+---
+
+### 9.13 Owner self-removal and sign-out warning — `Planned` (Task #16)
+
+#### Scope
+Prevent or warn the sole Owner before they remove themselves or sign out without transferring ownership first.
+
+---
+
+### 9.14 Live demotion message — `Planned` (Task #17)
+
+#### Scope
+When a user is demoted in real time, their device should show a clear explanation of what changed and which permissions were removed.
+
+---
+
+### 9.15 One-tap join from email — `Planned` (Task #18)
+
+#### Scope
+Extend deep-link invite flow so the invitee can complete join flow from the email path without retyping the code.
+
+---
+
+### 9.16 Re-invite flow — `Planned` (Task #19)
+
+#### Scope
+Allow the Owner to send a fresh invite for the same pending member using a new email if the original invite was missed or expired.
+
+---
+
+## 10. Architecture summary
+
+```text
 ┌─────────────────────────────────────────────────────────────┐
 │ Mobile (Expo)                                               │
 │  HouseholdContext  ──long-poll──▶ /households/:id/version   │
 │        │                                                    │
 │        ├── PUT /households/:id (data + base)                │
-│        └── AsyncStorage cache (offline fallback only)       │
+│        └── AsyncStorage cache (offline read fallback)       │
 └──────────────────────┬──────────────────────────────────────┘
                        │
 ┌──────────────────────▼──────────────────────────────────────┐
 │ API server (Express)                                        │
 │  /household-auth/*    create, login, logout, me             │
-│  /households/*        get, version (long-poll), put (merge) │
+│  /households/*        get, version, put (merge)             │
 │  /households/.../invites/.../resend                         │
 │  email.ts             AgentMail / SendGrid / Resend         │
-│  merge.ts             three-way per-record merge            │
+│  merge.ts             per-record three-way merge            │
 │  store.ts             Drizzle access + EventEmitter         │
 └──────────────────────┬──────────────────────────────────────┘
                        │
@@ -297,67 +409,81 @@ first one was missed or expired.
 └─────────────────────────────────────────────────────────────┘
 ```
 
-## 9. Success metrics
+---
 
-| Metric                                     | Target                | How measured                        |
-| ------------------------------------------ | --------------------- | ----------------------------------- |
-| Time from edit on device A → device B      | ≤ 1 s p50, ≤ 3 s p95  | Long-poll latency probes            |
-| Lost edits per 1k concurrent writes        | 0                     | §7.12 collaboration test            |
-| Invite email delivery rate                 | ≥ 95 % accepted       | AgentMail send result               |
-| Onboarding completion (start → household)  | ≥ 80 %                | Funnel: open create → success screen|
-| Owner-loss incidents (no Owner in HH)      | 0                     | Server-side single-Owner invariant  |
+## 11. Success metrics
 
-## 10. Open questions
-
-- Push notifications (APNs/FCM) for "heads up" — out of scope until §7.11
-  is designed; relying on long-poll for now.
-- Multi-household switching — explicitly non-goal; revisit if users ask.
-- Offline-first writes (queue while offline, replay on reconnect) — not
-  yet supported; AsyncStorage is read-cache only today.
+| Metric | Target | Measurement |
+| --- | --- | --- |
+| Device A edit to Device B visibility | ≤ 1s p50, ≤ 3s p95 | Long-poll latency probes |
+| Lost edits per 1,000 concurrent writes | 0 | Collaboration test coverage |
+| Invite email delivery rate | ≥ 95% accepted | Provider send result |
+| Onboarding completion rate | ≥ 80% | Funnel from create start to success |
+| Owner-loss incidents | 0 | Server-side single-Owner invariant |
 
 ---
 
-## Maintenance protocol for future updates
+## 12. Open questions
 
-**This file must be kept in sync with what actually ships.** Every time a
-project task is merged (or you implement / change a feature in any way), do
-the following before marking your work complete:
+- Push notifications for heads-up behavior are out of scope until in-app notifications are designed
+- Multi-household switching remains a non-goal unless user demand changes materially
+- Offline write queueing is not yet supported
+- AsyncStorage currently functions as a read cache, not a write-replay system
 
-1. **Update §7 (Feature areas).**
-   - If the change ships a brand-new feature, add a new subsection
-     (`### 7.N <Title> — Shipped`) with job stories and acceptance criteria
-     drawn from the merged task description.
-   - If the change extends or modifies an existing feature, edit that
-     subsection's acceptance criteria and bump the status if it changed
-     (e.g. `Planned` → `In flight` → `Shipped`).
-   - If the change removes a feature, mark the subsection `Removed` and
-     keep a one-line note explaining when and why.
+---
 
-2. **Update §8 (Architecture summary)** if endpoints, tables, services,
-   or major libraries changed.
+## 13. Maintenance protocol for future updates
 
-3. **Update §5 (Tech stack snapshot)** if a dependency / runtime / major
-   library was added or removed.
+This PRD must stay aligned with shipped behavior.
 
-4. **Update §6 (Roles & permissions)** if the role model or capability
-   matrix changed.
+Whenever a task is merged or a feature changes, complete the following before considering the work finished:
 
-5. **Update §9 (Success metrics)** if any target moved or a new metric is
-   now measurable.
+### 13.1 Update feature areas
+- Add a new subsection in section 9 for every newly shipped feature
+- Update acceptance criteria for any changed feature
+- Change status where appropriate:
+  - `Planned` → `In flight`
+  - `In flight` → `Shipped`
+- If a feature is removed, mark it `Removed` and include a brief reason
 
-6. **Update §10 (Open questions)** — resolve anything the merged work
-   answered, add any new ones it surfaced.
+### 13.2 Update architecture
+Revise section 10 if any of the following changed:
 
-7. **Bump the version + add a changelog row.** Increment the minor version
-   (`1.0` → `1.1`) for a feature change, the patch (`1.1` → `1.1.1`) for a
-   docs-only correction, and the major (`1.x` → `2.0`) for a structural
-   rewrite. Set `Last updated` to today.
+- endpoints
+- services
+- tables
+- event flow
+- major libraries
 
-8. **Keep it short.** This is a living spec, not a textbook. Each
-   subsection should fit on one screen. Prefer trimming over appending.
+### 13.3 Update tech stack
+Revise section 7 if a runtime, dependency, or major infrastructure component was added, removed, or replaced.
 
-### Changelog
+### 13.4 Update roles and permissions
+Revise section 8 if the capability model, role mapping, or permission enforcement changed.
 
-| Version | Date       | Author        | Change summary                                                                 |
-| ------- | ---------- | ------------- | ------------------------------------------------------------------------------ |
-| 1.0     | 2026-04-18 | Replit Agent  | Initial PRD covering Tasks #5–#11 (shipped) and #12–#19 (in flight / planned). |
+### 13.5 Update metrics
+Revise section 11 if a target changes or a new measurable KPI is added.
+
+### 13.6 Update open questions
+Revise section 12 to remove resolved unknowns and add newly surfaced ones.
+
+### 13.7 Versioning rules
+- Increment **minor** version for shipped feature changes  
+  Example: `1.0` → `1.1`
+- Increment **patch** version for documentation-only corrections  
+  Example: `1.1` → `1.1.1`
+- Increment **major** version for structural rewrites  
+  Example: `1.x` → `2.0`
+
+Also update `Last updated` to the current date.
+
+### 13.8 Keep the document lean
+This is a living spec, not a mausoleum for old paragraphs. Keep each feature section compact and current. Trim obsolete detail instead of stacking more sludge on top.
+
+---
+
+## 14. Changelog
+
+| Version | Date | Author | Summary |
+| --- | --- | --- | --- |
+| 1.0 | 2026-04-18 | Replit Agent | Initial PRD covering Tasks #5-#11 as shipped and Tasks #12-#19 as in flight or planned |
