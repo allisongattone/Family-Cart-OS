@@ -1,5 +1,8 @@
 import app from "./app";
+import { verifyEmailConfigAtStartup } from "./lib/email";
 import { logger } from "./lib/logger";
+
+void verifyEmailConfigAtStartup();
 
 const rawPort = process.env["PORT"];
 

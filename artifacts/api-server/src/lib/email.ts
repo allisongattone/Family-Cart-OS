@@ -1,3 +1,5 @@
+import { AgentMailClient } from "agentmail";
+
 import { logger } from "./logger";
 
 export type InviteEmailInput = {
@@ -15,12 +17,13 @@ export class EmailNotConfiguredError extends Error {
   }
 }
 
-function emailFrom(): { email: string; name: string } | null {
-  const email = process.env.EMAIL_FROM?.trim();
-  if (!email) return null;
-  const name = process.env.EMAIL_FROM_NAME?.trim() || "Family Cart OS";
-  return { email, name };
-}
+const FROM_NAME = "Family Cart OS";
+const INBOX_USERNAME = "familycart-invites";
+
+let clientPromise: Promise<{
+  client: AgentMailClient;
+  inboxId: string;
+} | null> | null = null;
 
 function buildBody(input: InviteEmailInput) {
   const subject = `${input.inviterName} invited you to ${input.householdName}`;
@@ -60,94 +63,135 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-async function sendViaSendGrid(
-  apiKey: string,
-  from: { email: string; name: string },
-  input: InviteEmailInput,
-): Promise<void> {
-  const { subject, text, html } = buildBody(input);
-  const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      personalizations: [
-        {
-          to: [
-            input.toName
-              ? { email: input.to, name: input.toName }
-              : { email: input.to },
-          ],
-          subject,
-        },
-      ],
-      from: { email: from.email, name: from.name },
-      content: [
-        { type: "text/plain", value: text },
-        { type: "text/html", value: html },
-      ],
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`sendgrid_${res.status}: ${body.slice(0, 200)}`);
+async function ensureClient(): Promise<{
+  client: AgentMailClient;
+  inboxId: string;
+} | null> {
+  if (!clientPromise) {
+    clientPromise = (async () => {
+      const apiKey = process.env["AGENTMAIL_API_KEY"]?.trim();
+      if (!apiKey) return null;
+      const client = new AgentMailClient({ apiKey });
+
+      const configuredInboxId = process.env["AGENTMAIL_INBOX_ID"]?.trim();
+      if (configuredInboxId) {
+        // Validate the configured inbox is real and usable so we fail fast
+        // at startup instead of per-invite at send time.
+        try {
+          await client.inboxes.get(configuredInboxId);
+          return { client, inboxId: configuredInboxId };
+        } catch (err) {
+          logger.error(
+            { err, configuredInboxId },
+            "agentmail_inbox_id_invalid (AGENTMAIL_INBOX_ID does not resolve; falling back to discovery)",
+          );
+        }
+      }
+
+      // No (valid) stored inbox — list existing ones and reuse, otherwise create.
+      let inboxId: string | null = null;
+      let listFailed = false;
+      try {
+        const list = await client.inboxes.list();
+        const items = (list as { inboxes?: { inboxId: string; email: string }[] })
+          .inboxes;
+        const preferred = items?.find((i) =>
+          i.email?.toLowerCase().startsWith(`${INBOX_USERNAME}@`),
+        );
+        if (preferred) {
+          inboxId = preferred.inboxId;
+        } else if (items && items.length > 0) {
+          // Reuse the first available inbox so the account's per-plan inbox
+          // quota doesn't block invite delivery.
+          inboxId = items[0]!.inboxId;
+        }
+      } catch (err) {
+        listFailed = true;
+        logger.warn({ err }, "agentmail_list_inboxes_failed");
+      }
+
+      if (!inboxId) {
+        // Even when list() failed transiently, still try to create — the
+        // create call may succeed and unblock invite delivery.
+        try {
+          const created = await client.inboxes.create({
+            username: INBOX_USERNAME,
+            displayName: FROM_NAME,
+          });
+          inboxId = created.inboxId;
+        } catch (err) {
+          if (listFailed) {
+            throw new Error(
+              "agentmail_no_inbox_available: could not list or create an inbox",
+            );
+          }
+          throw err;
+        }
+      }
+
+      logger.info(
+        { inboxId },
+        "agentmail_inbox_ready — set AGENTMAIL_INBOX_ID env var to this value to skip discovery on future restarts",
+      );
+      return { client, inboxId };
+    })().catch((err) => {
+      // Reset so a future call can retry, but log the failure now.
+      logger.error({ err }, "agentmail_init_failed");
+      clientPromise = null;
+      throw err;
+    });
   }
+  return clientPromise;
 }
 
-async function sendViaResend(
-  apiKey: string,
-  from: { email: string; name: string },
-  input: InviteEmailInput,
-): Promise<void> {
-  const { subject, text, html } = buildBody(input);
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      from: `${from.name} <${from.email}>`,
-      to: [input.to],
-      subject,
-      text,
-      html,
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`resend_${res.status}: ${body.slice(0, 200)}`);
+export async function verifyEmailConfigAtStartup(): Promise<void> {
+  const apiKey = process.env["AGENTMAIL_API_KEY"]?.trim();
+  if (!apiKey) {
+    logger.error(
+      "AGENTMAIL_API_KEY is not set — invite emails will fail until it is configured.",
+    );
+    return;
+  }
+  try {
+    const ready = await ensureClient();
+    if (ready) {
+      logger.info(
+        { inboxId: ready.inboxId },
+        "agentmail_configured",
+      );
+    }
+  } catch (err) {
+    logger.error({ err }, "agentmail_startup_check_failed");
   }
 }
 
 export async function sendInviteEmail(input: InviteEmailInput): Promise<void> {
-  const from = emailFrom();
-  const sendgridKey = process.env.SENDGRID_API_KEY?.trim();
-  const resendKey = process.env.RESEND_API_KEY?.trim();
-
-  if (!from || (!sendgridKey && !resendKey)) {
+  const ready = await ensureClient().catch(() => null);
+  if (!ready) {
     logger.warn(
-      {
-        to: input.to,
-        householdName: input.householdName,
-      },
+      { to: input.to, householdName: input.householdName },
       "invite_email_not_configured",
     );
     throw new EmailNotConfiguredError();
   }
 
-  if (sendgridKey) {
-    await sendViaSendGrid(sendgridKey, from, input);
-  } else if (resendKey) {
-    await sendViaResend(resendKey, from, input);
-  }
+  const { subject, text, html } = buildBody(input);
+  const toAddress = input.toName
+    ? `${input.toName} <${input.to}>`
+    : input.to;
+
+  await ready.client.inboxes.messages.send(ready.inboxId, {
+    to: [toAddress],
+    subject,
+    text,
+    html,
+  });
 
   logger.info(
     {
       to: input.to,
       householdName: input.householdName,
+      inboxId: ready.inboxId,
     },
     "invite_email_sent",
   );
