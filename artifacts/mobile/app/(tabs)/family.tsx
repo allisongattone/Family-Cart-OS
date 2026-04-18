@@ -83,6 +83,8 @@ export default function FamilyScreen() {
     currentUser,
     setCurrentUser,
     upsertMember,
+    setMemberRole,
+    transferOwnership,
     decideApproval,
     submitRequest,
     castVote,
@@ -130,6 +132,17 @@ export default function FamilyScreen() {
     kind: "ok" | "error";
     message: string;
   } | null>(null);
+  const [transferTarget, setTransferTarget] = useState<Member | null>(null);
+
+  const isOwner = currentUser.role === "manager";
+  // Adults eligible to be promoted/demoted or to receive ownership.
+  const adultMembers = useMemo(
+    () =>
+      household.members.filter(
+        (m) => m.role !== "child_requester" && m.id !== currentUser.id,
+      ),
+    [household.members, currentUser.id],
+  );
 
   const resendInvite = async (member: Member) => {
     if (!auth) return;
@@ -194,10 +207,13 @@ export default function FamilyScreen() {
         .split(",")
         .map((x) => x.trim().toLowerCase())
         .filter(Boolean);
+    // Save profile fields with the member's *existing* role so we never
+    // overwrite the role from this modal (role changes go through
+    // setMemberRole / transferOwnership, which enforce single-Owner).
     upsertMember({
       ...editing,
       name: editName || editing.name,
-      role: editRole,
+      role: editing.role,
       notes: editNotes,
       notify: editNotify,
       dietary: parse(dietary),
@@ -205,6 +221,13 @@ export default function FamilyScreen() {
       likes: parse(likes),
       fallbacks: parse(fallbacks),
     });
+    if (
+      editRole !== editing.role &&
+      editing.role !== "manager" &&
+      editRole !== "manager"
+    ) {
+      setMemberRole(editing.id, editRole);
+    }
     setEditing(null);
   };
 
@@ -569,6 +592,114 @@ export default function FamilyScreen() {
                 </Pressable>
               ))}
             </View>
+
+            {isOwner ? (
+              <>
+                <SectionHeader
+                  title="Owner controls"
+                  subtitle="Promote co-admins or hand off ownership"
+                  style={{ marginTop: 24 }}
+                />
+                {adultMembers.length === 0 ? (
+                  <Card>
+                    <EmptyState
+                      icon="users"
+                      title="No other adults yet"
+                      body="Invite an adult member first, then you can promote them to Co-admin or transfer ownership."
+                    />
+                  </Card>
+                ) : (
+                  <View style={{ gap: 10 }}>
+                    {adultMembers.map((m) => {
+                      const isCoAdmin = m.role === "co_manager";
+                      return (
+                        <Card key={m.id}>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 10,
+                            }}
+                          >
+                            <Avatar
+                              initials={m.initials}
+                              color={m.avatarColor}
+                              size={36}
+                            />
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={{
+                                  fontFamily: "Inter_700Bold",
+                                  fontSize: 14,
+                                  color: c.foreground,
+                                }}
+                              >
+                                {m.name}
+                              </Text>
+                              <Text
+                                style={{
+                                  fontFamily: "Inter_500Medium",
+                                  fontSize: 12,
+                                  color: c.mutedForeground,
+                                  marginTop: 2,
+                                }}
+                              >
+                                {ROLE_LABEL[m.role]}
+                                {m.invitePending ? " · invite pending" : ""}
+                              </Text>
+                            </View>
+                          </View>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              flexWrap: "wrap",
+                              gap: 8,
+                              marginTop: 10,
+                            }}
+                          >
+                            <PillButton
+                              label={
+                                isCoAdmin ? "Remove Co-admin" : "Make Co-admin"
+                              }
+                              small
+                              variant={isCoAdmin ? "ghost" : "primary"}
+                              icon={isCoAdmin ? "user-minus" : "user-plus"}
+                              onPress={() => {
+                                setMemberRole(
+                                  m.id,
+                                  isCoAdmin ? "adult_helper" : "co_manager",
+                                );
+                              }}
+                            />
+                            <PillButton
+                              label="Transfer ownership"
+                              small
+                              variant="ghost"
+                              icon="key"
+                              disabled={m.invitePending}
+                              onPress={() => setTransferTarget(m)}
+                            />
+                          </View>
+                          {m.invitePending ? (
+                            <Text
+                              style={{
+                                marginTop: 8,
+                                fontFamily: "Inter_400Regular",
+                                fontSize: 11,
+                                color: c.mutedForeground,
+                              }}
+                            >
+                              They need to accept their invite before you can
+                              hand off ownership.
+                            </Text>
+                          ) : null}
+                        </Card>
+                      );
+                    })}
+                  </View>
+                )}
+              </>
+            ) : null}
 
             <View
               style={{
@@ -1055,33 +1186,62 @@ export default function FamilyScreen() {
                 >
                   Role
                 </Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  {ROLES.map((r) => {
-                    const active = editRole === r;
-                    return (
-                      <Pressable
-                        key={r}
-                        onPress={() => setEditRole(r)}
+                {editing.role === "manager" ? (
+                  <Text
+                    style={{
+                      fontFamily: "Inter_400Regular",
+                      fontSize: 12,
+                      color: c.mutedForeground,
+                    }}
+                  >
+                    {editing.name} is the household Owner. Use “Transfer
+                    ownership” in the Owner controls below to change this.
+                  </Text>
+                ) : (
+                  <>
+                    <View
+                      style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
+                    >
+                      {ROLES.filter((r) => r !== "manager").map((r) => {
+                        const active = editRole === r;
+                        return (
+                          <Pressable
+                            key={r}
+                            onPress={() => setEditRole(r)}
+                            style={{
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              borderRadius: 999,
+                              backgroundColor: active ? c.foreground : c.muted,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: "Inter_600SemiBold",
+                                fontSize: 12,
+                                color: active ? c.background : c.foreground,
+                              }}
+                            >
+                              {ROLE_LABEL[r]}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {isOwner && editing.role !== "child_requester" ? (
+                      <Text
                         style={{
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                          borderRadius: 999,
-                          backgroundColor: active ? c.foreground : c.muted,
+                          fontFamily: "Inter_400Regular",
+                          fontSize: 12,
+                          color: c.mutedForeground,
                         }}
                       >
-                        <Text
-                          style={{
-                            fontFamily: "Inter_600SemiBold",
-                            fontSize: 12,
-                            color: active ? c.background : c.foreground,
-                          }}
-                        >
-                          {ROLE_LABEL[r]}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                        To make {editing.name} the new Owner, use “Transfer
+                        ownership” in the Owner controls below.
+                      </Text>
+                    ) : null}
+                  </>
+                )}
                 <Text
                   style={{
                     fontFamily: "Inter_500Medium",
@@ -1455,6 +1615,86 @@ export default function FamilyScreen() {
                 onPress={submitNewRequest}
                 disabled={!requestTitle.trim()}
                 style={{ flex: 1, justifyContent: "center" }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Transfer ownership confirmation modal */}
+      <Modal
+        visible={!!transferTarget}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setTransferTarget(null)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(28,38,32,0.4)",
+            justifyContent: "center",
+            paddingHorizontal: 24,
+          }}
+          onPress={() => setTransferTarget(null)}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: c.background,
+              borderRadius: 20,
+              padding: 20,
+              gap: 12,
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: "Inter_700Bold",
+                fontSize: 18,
+                color: c.foreground,
+              }}
+            >
+              Transfer ownership?
+            </Text>
+            <Text
+              style={{
+                fontFamily: "Inter_400Regular",
+                fontSize: 13,
+                color: c.mutedForeground,
+              }}
+            >
+              {transferTarget
+                ? `${transferTarget.name} will become the new household Owner with full control of members, budget, and settings. You'll stay on as a Co-admin and can be promoted back later.`
+                : ""}
+            </Text>
+            <View
+              style={{
+                flexDirection: "row",
+                gap: 8,
+                justifyContent: "flex-end",
+                marginTop: 4,
+              }}
+            >
+              <PillButton
+                label="Cancel"
+                variant="ghost"
+                small
+                onPress={() => setTransferTarget(null)}
+              />
+              <PillButton
+                label="Transfer"
+                small
+                icon="key"
+                variant="danger"
+                onPress={() => {
+                  if (transferTarget) {
+                    transferOwnership(transferTarget.id);
+                    if (Platform.OS !== "web")
+                      Haptics.notificationAsync(
+                        Haptics.NotificationFeedbackType.Success,
+                      );
+                  }
+                  setTransferTarget(null);
+                }}
               />
             </View>
           </Pressable>

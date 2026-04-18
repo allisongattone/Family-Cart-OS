@@ -125,6 +125,21 @@ router.put("/households/:id", async (req, res) => {
     res.status(400).json({ error: "data_required" });
     return;
   }
+  // Enforce the single-Owner invariant. The household must always have
+  // exactly one member with role "manager" — losing the Owner would leave
+  // the household with nobody who can manage members or transfer ownership.
+  const incoming = body.data as { members?: Array<{ role?: string }> };
+  if (Array.isArray(incoming.members)) {
+    const ownerCount = incoming.members.filter(
+      (m) => m && m.role === "manager",
+    ).length;
+    if (ownerCount !== 1) {
+      res
+        .status(400)
+        .json({ error: "invalid_owner_count", ownerCount });
+      return;
+    }
+  }
   // When the client provides the base snapshot it last saw from the server,
   // perform a per-record three-way merge so concurrent edits from another
   // device don't get clobbered. Without a base we fall back to the original

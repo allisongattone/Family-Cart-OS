@@ -21,6 +21,7 @@ import type {
   Member,
   PantryItem,
   PlannedMeal,
+  Role,
   StoreRun,
   Task,
 } from "@/data/types";
@@ -88,6 +89,8 @@ type Ctx = {
   // members
   upsertMember: (m: Member) => void;
   removeMember: (id: string) => void;
+  setMemberRole: (memberId: string, role: Role) => void;
+  transferOwnership: (memberId: string) => void;
 
   // approvals
   submitRequest: (a: Omit<Approval, "id" | "requestedAt" | "status">) => void;
@@ -936,6 +939,89 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     [update, guard],
   );
 
+  // Change a member's role. Refuses to change the current Owner's role
+  // (use `transferOwnership` instead) and refuses to set role to "manager"
+  // (which would create two Owners — also use `transferOwnership`).
+  const setMemberRole = useCallback(
+    (memberId: string, role: Role) =>
+      guard("manage_members", () =>
+        update((h) => {
+          const target = h.members.find((m) => m.id === memberId);
+          if (!target) return h;
+          if (target.role === "manager") {
+            if (__DEV__)
+              console.warn(
+                "[HouseholdContext] Owner role can only change via transferOwnership",
+              );
+            return h;
+          }
+          if (role === "manager") {
+            if (__DEV__)
+              console.warn(
+                "[HouseholdContext] Use transferOwnership to make someone Owner",
+              );
+            return h;
+          }
+          if (target.role === role) return h;
+          const next: Household = {
+            ...h,
+            members: h.members.map((m) =>
+              m.id === memberId ? { ...m, role } : m,
+            ),
+          };
+          return logActivity(
+            next,
+            "role_change",
+            `Changed ${target.name}'s role to ${role.replace("_", "-")}`,
+          );
+        }),
+      ),
+    [update, guard, logActivity],
+  );
+
+  // Atomic ownership swap: target becomes Owner (manager), the previous
+  // Owner becomes Co-admin (co_manager). Only the current Owner can call.
+  const transferOwnership = useCallback(
+    (memberId: string) =>
+      guard("manage_members", () =>
+        update((h) => {
+          const currentOwner = h.members.find((m) => m.role === "manager");
+          const target = h.members.find((m) => m.id === memberId);
+          if (!currentOwner || !target) return h;
+          if (currentOwner.id !== h.currentUserId) {
+            if (__DEV__)
+              console.warn(
+                "[HouseholdContext] Only the current Owner can transfer ownership",
+              );
+            return h;
+          }
+          if (target.id === currentOwner.id) return h;
+          if (target.role === "child_requester") {
+            if (__DEV__)
+              console.warn(
+                "[HouseholdContext] Cannot transfer ownership to a child member",
+              );
+            return h;
+          }
+          const next: Household = {
+            ...h,
+            members: h.members.map((m) => {
+              if (m.id === target.id) return { ...m, role: "manager" };
+              if (m.id === currentOwner.id)
+                return { ...m, role: "co_manager" };
+              return m;
+            }),
+          };
+          return logActivity(
+            next,
+            "role_change",
+            `${currentOwner.name} transferred ownership to ${target.name}`,
+          );
+        }),
+      ),
+    [update, guard, logActivity],
+  );
+
   // ---------- Approvals ----------
   const submitRequest: Ctx["submitRequest"] = useCallback(
     (a) => {
@@ -1124,6 +1210,8 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({
     updateStoreRun,
     upsertMember,
     removeMember,
+    setMemberRole,
+    transferOwnership,
     submitRequest,
     decideApproval,
     castVote,
