@@ -1,6 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import React, { useMemo, useState } from "react";
+import { useLocalSearchParams } from "expo-router";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -58,12 +59,32 @@ function isEmail(s: string): boolean {
 export default function SignInScreen() {
   const c = useColors();
   const { signIn, createHousehold, commitAuth } = useHouseholdAuth();
+  const params = useLocalSearchParams<{ code?: string; mode?: string }>();
 
-  const [mode, setMode] = useState<Mode>("join");
+  const [mode, setMode] = useState<Mode>(
+    params.mode === "create" ? "create" : "join",
+  );
 
   // Join-mode state
-  const [joinCode, setJoinCode] = useState("");
+  const [joinCode, setJoinCode] = useState(
+    typeof params.code === "string" ? params.code : "",
+  );
   const [joinName, setJoinName] = useState("");
+
+  // Apply incoming deep-link params (e.g. user taps a fresh invite link
+  // while the sign-in screen is already mounted). Each new distinct code
+  // overrides whatever was in the field and switches back to the Join tab.
+  const lastAppliedCode = useRef<string | null>(
+    typeof params.code === "string" ? params.code : null,
+  );
+  useEffect(() => {
+    const incoming = typeof params.code === "string" ? params.code : null;
+    if (incoming && incoming !== lastAppliedCode.current) {
+      lastAppliedCode.current = incoming;
+      setJoinCode(incoming);
+      setMode("join");
+    }
+  }, [params.code]);
 
   // Create-mode state
   const [householdName, setHouseholdName] = useState("");

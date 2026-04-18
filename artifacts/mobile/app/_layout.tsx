@@ -6,6 +6,7 @@ import {
   useFonts,
 } from "@expo-google-fonts/inter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as Linking from "expo-linking";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import * as SecureStore from "expo-secure-store";
@@ -143,6 +144,59 @@ function HouseholdAuthGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * Handles invite deep links of the form `familycart://join?code=abcd-1234`.
+ * Sends the user to the sign-in screen with the join tab selected and the
+ * code prefilled. Works for cold starts (initial URL) and warm taps while
+ * the app is already running.
+ */
+function InviteDeepLinkHandler() {
+  const router = useRouter();
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const handleUrl = (url: string | null) => {
+      if (!url) return;
+      let parsed: ReturnType<typeof Linking.parse>;
+      try {
+        parsed = Linking.parse(url);
+      } catch {
+        return;
+      }
+      // `familycart://join?code=...` parses with hostname="join" and no path
+      // on most platforms, while `familycart:///join?code=...` parses with
+      // path="join". Accept either form so the link works regardless of how
+      // the email client normalizes the URL.
+      const path = (parsed.path ?? "").replace(/^\/+/, "").toLowerCase();
+      const host = (parsed.hostname ?? "").toLowerCase();
+      if (path !== "join" && host !== "join") return;
+      const codeRaw = parsed.queryParams?.code;
+      const code = Array.isArray(codeRaw) ? codeRaw[0] : codeRaw;
+      if (typeof code !== "string" || !code.trim()) return;
+      router.replace({
+        pathname: "/sign-in",
+        params: { code: code.trim(), mode: "join" },
+      });
+    };
+
+    Linking.getInitialURL()
+      .then((url) => {
+        if (!cancelled) handleUrl(url);
+      })
+      .catch(() => {});
+
+    const sub = Linking.addEventListener("url", ({ url }) => handleUrl(url));
+
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [router]);
+
+  return null;
+}
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
@@ -170,6 +224,7 @@ export default function RootLayout() {
                   <HouseholdAuthProvider>
                     <HouseholdProvider>
                       <HouseholdAuthGate>
+                        <InviteDeepLinkHandler />
                         <RootStack />
                       </HouseholdAuthGate>
                     </HouseholdProvider>

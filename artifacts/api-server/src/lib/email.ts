@@ -25,14 +25,23 @@ let clientPromise: Promise<{
   inboxId: string;
 } | null> | null = null;
 
+function buildJoinLink(inviteCode: string): string {
+  return `familycart://join?code=${encodeURIComponent(inviteCode)}`;
+}
+
 function buildBody(input: InviteEmailInput) {
   const subject = `${input.inviterName} invited you to ${input.householdName}`;
+  const joinLink = buildJoinLink(input.inviteCode);
   const text = [
     `Hi${input.toName ? ` ${input.toName}` : ""},`,
     "",
     `${input.inviterName} just set up "${input.householdName}" in Family Cart OS and added you as a member.`,
     "",
-    `To join, open the app, choose "Join household", and enter this invite code:`,
+    `Tap this link on the phone where Family Cart OS is installed to join with one tap:`,
+    "",
+    `    ${joinLink}`,
+    "",
+    `If the link doesn't open, open the app, choose "Join household", and enter this invite code:`,
     "",
     `    ${input.inviteCode}`,
     "",
@@ -45,7 +54,13 @@ function buildBody(input: InviteEmailInput) {
       <p>Hi${input.toName ? ` ${escapeHtml(input.toName)}` : ""},</p>
       <p><strong>${escapeHtml(input.inviterName)}</strong> just set up
       <strong>${escapeHtml(input.householdName)}</strong> in Family Cart OS and added you as a member.</p>
-      <p>To join, open the app, choose <em>Join household</em>, and enter this invite code:</p>
+      <p>
+        <a href="${escapeHtml(joinLink)}"
+           style="display:inline-block;background:#1e3a2a;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:999px">
+          Open Family Cart OS to join
+        </a>
+      </p>
+      <p style="color:#6b7280;font-size:13px">If the button doesn't open the app, open it manually, choose <em>Join household</em>, and enter this invite code:</p>
       <p style="font-size:22px;letter-spacing:2px;font-weight:700;background:#f3f4f6;padding:12px 16px;border-radius:8px;display:inline-block">
         ${escapeHtml(input.inviteCode)}
       </p>
